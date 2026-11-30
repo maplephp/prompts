@@ -11,6 +11,7 @@ use MaplePHP\Prompts\Exceptions\PromptException;
 /**
  * Class Navigation
  * @package MaplePHP\Prompts
+ * @api
  */
 class Navigation
 {

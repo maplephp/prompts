@@ -2,6 +2,7 @@
 
 namespace MaplePHP\Prompts\Exceptions;
 
+/** @api */
 class InputInterruptedException extends PromptException
 {
     public function __construct()

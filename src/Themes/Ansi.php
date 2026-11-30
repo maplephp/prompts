@@ -8,6 +8,7 @@ use InvalidArgumentException;
 /**
  * Class Ansi
  * @package MaplePHP\Prompts
+ * @api
  */
 class Ansi
 {
@@ -100,7 +101,7 @@ class Ansi
     public function dashedLine(int $lineLength, int $color = 90): string
     {
         $thin = $this->supportsUnicode() ? "\u{200A}" : "";
-        $line = str_repeat("─$thin", round($lineLength/2));
+        $line = str_repeat("─$thin", (int)round($lineLength/2));
         if ($this->isSupported()) {
             return "\033[1;{$color}m$line\033[0m";
         }

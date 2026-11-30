@@ -2,6 +2,7 @@
 
 namespace MaplePHP\Prompts\Exceptions;
 
+/** @api */
 class InputExhaustedException extends PromptException
 {
     public function __construct()

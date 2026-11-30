@@ -7,6 +7,7 @@ use MaplePHP\Prompts\Command;
 use ParseError;
 use Stringable;
 
+/** @api */
 class Blocks
 {
     private const SGR = '/\x1b\[[0-9;:]*m/';

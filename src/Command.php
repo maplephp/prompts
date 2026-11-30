@@ -15,6 +15,7 @@ use Psr\Http\Message\StreamInterface;
 /**
  * Class Command
  * @package MaplePHP\Prompts
+ * @api
  */
 class Command
 {
@@ -83,12 +84,18 @@ class Command
     /** @internal Whether native input has a byte ready within the given microseconds. */
     public function inputIsReady(int $microseconds): bool
     {
-        $input = $this->getInput();
-        $unread = $input->getMetadata('unread_bytes');
-        if ($this->inputLookahead->byte !== '' || (is_int($unread) && $unread > 0)) {
+        if ($this->inputLookahead->byte !== '') {
             return true;
         }
-        if (!function_exists('stream_select') || !$input instanceof Stream || !is_resource($resource = $input->getResource())) {
+        $input = $this->getInput();
+        $resource = $input instanceof Stream ? $this->nativeResource($input) : null;
+        if ($input instanceof Stream && $resource === null) {
+            return false;
+        }
+        if ($this->hasUnreadBytes($input->getMetadata('unread_bytes'))) {
+            return true;
+        }
+        if (!function_exists('stream_select') || $resource === null) {
             return false;
         }
         $read = [$resource];
@@ -112,10 +119,19 @@ class Command
      */
     public function hasTerminalInput(): bool
     {
-        return defined('STDIN') &&
-            ($this->input === null || ($this->input instanceof Stream &&
-                ($this->input->getResource() === STDIN || $this->input->getStream() === Stream::STDIN))) &&
-            $this->standardInputIsTerminal();
+        $stdin = $this->standardInputResource();
+        if ($stdin === null) {
+            return false;
+        }
+        if ($this->input !== null) {
+            if (!$this->input instanceof Stream || ($resource = $this->nativeResource($this->input)) === null) {
+                return false;
+            }
+            if ($resource !== $stdin && $this->input->getStream() !== Stream::STDIN) {
+                return false;
+            }
+        }
+        return $this->standardInputIsTerminal($stdin);
     }
 
     /**
@@ -127,8 +143,8 @@ class Command
         if (!$this->getAnsi()->isSupported() || !$output instanceof Stream) {
             return false;
         }
-        $resource = $output->getResource();
-        return is_resource($resource) && stream_isatty($resource);
+        $resource = $this->nativeResource($output);
+        return $resource !== null && stream_isatty($resource);
     }
 
     /**
@@ -168,12 +184,15 @@ class Command
      */
     public function readline(string $message): string
     {
-        if (function_exists('readline') && $this->hasCursorOutput() && defined('STDIN') && is_resource(STDIN) &&
-            $this->inputLookahead->byte === '' && !stream_get_meta_data(STDIN)['unread_bytes'] && $this->hasTerminalInput() &&
-            defined('STDOUT') && stream_isatty(STDOUT) &&
+        $stdin = $this->standardInputResource();
+        /** @var resource|closed-resource|null $stdout The CLI handle can have been closed. */
+        $stdout = defined('STDOUT') ? STDOUT : null;
+        if (function_exists('readline') && $this->hasCursorOutput() && $stdin !== null &&
+            $this->inputLookahead->byte === '' && !$this->hasUnreadBytes(stream_get_meta_data($stdin)['unread_bytes']) &&
+            $this->hasTerminalInput() && is_resource($stdout) && stream_isatty($stdout) &&
             $this->stream instanceof Stream &&
-            ($this->stream->getResource() === STDOUT || $this->stream->getStream() === Stream::STDOUT) &&
-            ($this->input === null || !$this->input->getMetadata('unread_bytes'))) {
+            ($this->stream->getResource() === $stdout || $this->stream->getStream() === Stream::STDOUT) &&
+            ($this->input === null || !$this->hasUnreadBytes($this->input->getMetadata('unread_bytes')))) {
             $line = readline("$message: ");
             if ($line === false) {
                 throw new InputExhaustedException();
@@ -236,6 +255,7 @@ class Command
      * @param bool $break Add new line
      * @return string|false
      * @deprecated Use success() to display a success message.
+     * @api
      */
     public function approve(string $message, bool $break = true): string|false
     {
@@ -248,6 +268,8 @@ class Command
      */
     public function success(string $message, bool $break = true): void
     {
+        // Keep dispatching to existing overrides of approve().
+        /** @psalm-suppress DeprecatedMethod */
         $this->approve($message, $break);
     }
 
@@ -258,6 +280,7 @@ class Command
      * @param bool $break Add new line
      * @return string|false
      * @deprecated Use status() to display a status message.
+     * @api
      */
     public function statusMsg(string $message, bool $break = true): string|false
     {
@@ -270,6 +293,8 @@ class Command
      */
     public function status(string $message, bool $break = true): void
     {
+        // Keep dispatching to existing overrides of statusMsg().
+        /** @psalm-suppress DeprecatedMethod */
         $this->statusMsg($message, $break);
     }
 
@@ -488,13 +513,32 @@ class Command
         return $navigation->getValue();
     }
 
-    private function standardInputIsTerminal(): bool
+    /** @return resource|null */
+    private function standardInputResource()
     {
-        if (!defined('STDIN') || !is_resource(STDIN)) {
-            return false;
-        }
-        if (!stream_get_meta_data(STDIN)['unread_bytes']) {
-            return stream_isatty(STDIN);
+        /** @var resource|closed-resource|null $stdin The CLI handle can have been closed. */
+        $stdin = defined('STDIN') ? STDIN : null;
+        return is_resource($stdin) ? $stdin : null;
+    }
+
+    /** @return resource|null */
+    private function nativeResource(Stream $stream)
+    {
+        /** @var resource|closed-resource|null $resource The underlying handle can be closed or detached. */
+        $resource = $stream->getResource();
+        return is_resource($resource) ? $resource : null;
+    }
+
+    private function hasUnreadBytes(mixed $unreadBytes): bool
+    {
+        return is_int($unreadBytes) && $unreadBytes > 0;
+    }
+
+    /** @param resource $stdin */
+    private function standardInputIsTerminal($stdin): bool
+    {
+        if (!$this->hasUnreadBytes(stream_get_meta_data($stdin)['unread_bytes'])) {
+            return stream_isatty($stdin);
         }
 
         // Older PHP versions can disturb buffered input when casting a stream for stream_isatty().
@@ -508,19 +552,21 @@ class Command
 
     private function isUnverifiedTerminalInput(): bool
     {
-        if ($this->input === null) {
+        $input = $this->input;
+        if ($input === null) {
             return false;
         }
-        $uri = $this->input->getMetadata('uri');
-        if ($uri === Stream::STDIN || $uri === 'php://fd/0') {
-            return $this->standardInputIsTerminal();
+        $resource = $input instanceof Stream ? $this->nativeResource($input) : null;
+        if ($input instanceof Stream && $resource === null) {
+            return false;
         }
-        if ($this->input instanceof Stream) {
-            $resource = $this->input->getResource();
-            if (!is_resource($resource)) {
-                return false;
-            }
-            if ($this->input->getMetadata('unread_bytes')) {
+        $uri = $input->getMetadata('uri');
+        if ($uri === Stream::STDIN || $uri === 'php://fd/0') {
+            $stdin = $this->standardInputResource();
+            return $stdin !== null && $this->standardInputIsTerminal($stdin);
+        }
+        if ($resource !== null) {
+            if ($this->hasUnreadBytes($input->getMetadata('unread_bytes'))) {
                 // Avoid casting an input with pending bytes. TTYs are character devices.
                 $stat = fstat($resource);
                 return $stat === false || ($stat['mode'] & 0170000) === 0020000;

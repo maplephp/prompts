@@ -143,6 +143,39 @@ group('Command line fallbacks retry and stop when input is exhausted', static fu
     $case->expect(fn () => $blocked->ask('Blocked'))->isThrowable(PromptException::class)->validate();
 });
 
+group('Command capability checks handle closed and detached native streams', static function (TestCase $case) {
+    $resource = fopen('php://memory', 'r+');
+    $input = new Stream($resource);
+    $output = new Stream('php://memory');
+    $command = new Command(stream: $output, input: $input);
+
+    fclose($resource);
+    $output->detach();
+    $case->expect($command->inputIsReady(0))->isFalse()->validate();
+    $case->expect($command->hasTerminalInput())->isFalse()->validate();
+    $case->expect($command->hasCursorOutput())->isFalse()->validate();
+});
+
+group('Command success and status retain legacy subclass overrides', static function (TestCase $case) {
+    $output = new Stream('php://memory');
+    $command = new class ($output) extends Command {
+        public function approve(string $message, bool $break = true): string|false
+        {
+            $this->line("Approved $message", $break);
+            return false;
+        }
+
+        public function statusMsg(string $message, bool $break = true): string|false
+        {
+            $this->line("Status $message", $break);
+            return false;
+        }
+    };
+    $command->success(message: 'result', break: false);
+    $command->status(message: 'ready');
+    $case->expect((string)$output)->isEqualTo("Approved resultStatus ready\n")->validate();
+});
+
 group('Masked input preserves whitespace and keeps passwords out of output', static function (TestCase $case) {
     $output = new Stream('php://memory');
     $command = new Command(stream: $output, input: new PromptsPsrInput("  secret \\ \t\r\n\n"));
@@ -206,7 +239,8 @@ group('Commands share real stdin when switching output streams', static function
         try {
             $copy->ask('Exhausted');
         } catch (\MaplePHP\Prompts\Exceptions\InputExhaustedException) {
-            exit(0);
+            fclose(STDIN);
+            exit((int)($copy->hasTerminalInput() || $copy->inputIsReady(0)));
         }
         exit(1);
         PHP;

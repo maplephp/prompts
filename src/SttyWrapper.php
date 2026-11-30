@@ -7,6 +7,7 @@ use MaplePHP\Prompts\Exceptions\PromptException;
 /**
  * Class SttyWrapper
  * @package MaplePHP\Prompts
+ * @api
  */
 class SttyWrapper
 {
@@ -139,6 +140,9 @@ class SttyWrapper
     /**
      * Apply settings to standard input for the duration of a terminal operation.
      *
+     * @template T
+     * @param callable(): T $callback
+     * @return T
      * @throws PromptException
      */
     public function withTerminalMode(callable $callback, string ...$settings): mixed

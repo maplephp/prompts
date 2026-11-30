@@ -9,6 +9,7 @@ use MaplePHP\Prompts\Exceptions\InputInterruptedException;
 use MaplePHP\Prompts\Exceptions\PromptException;
 use MaplePHP\Validate\Validator;
 
+/** @api */
 class Prompt
 {
     private const TYPES = [
