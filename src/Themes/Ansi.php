@@ -70,7 +70,10 @@ class Ansi
     public function ansiStyle(int $ansiNum, string $message): string
     {
         if ($this->isSupported()) {
-            return "\033[{$ansiNum}m$message\033[0m";
+            $start = "\033[{$ansiNum}m";
+            // Resume the enclosing style after internal resets. Keep trailing resets contiguous.
+            $message = preg_replace('/\x1b\[0?m(?!\x1b\[0?m|\z)/', '$0' . $start, $message) ?? $message;
+            return $start . $message . "\033[0m";
         }
         return $message;
     }
@@ -132,6 +135,17 @@ class Ansi
     }
 
     /**
+     * Dim input
+     *
+     * @param string $message
+     * @return string
+     */
+    public function dim(string $message): string
+    {
+        return $this->ansiStyle(2, $message);
+    }
+
+    /**
      * Italic input
      *
      * @param string $message
@@ -140,6 +154,39 @@ class Ansi
     public function italic(string $message): string
     {
         return $this->ansiStyle(3, $message);
+    }
+
+    /**
+     * Underline input
+     *
+     * @param string $message
+     * @return string
+     */
+    public function underline(string $message): string
+    {
+        return $this->ansiStyle(4, $message);
+    }
+
+    /**
+     * Reverse input foreground and background colors
+     *
+     * @param string $message
+     * @return string
+     */
+    public function reverse(string $message): string
+    {
+        return $this->ansiStyle(7, $message);
+    }
+
+    /**
+     * Strike through input
+     *
+     * @param string $message
+     * @return string
+     */
+    public function strikethrough(string $message): string
+    {
+        return $this->ansiStyle(9, $message);
     }
 
     /**

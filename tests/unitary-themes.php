@@ -16,6 +16,102 @@ function promptsThemeWithoutSgr(string $text): string
     return preg_replace('/\x1b\[[0-9;:]*m/', '', $text);
 }
 
+function promptsThemeStyledSegments(string $text): array
+{
+    $segments = [];
+    $styles = [];
+    foreach (preg_split('/(\x1b\[[0-9]*m)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) as $part) {
+        if (preg_match('/^\x1b\[([0-9]*)m$/D', $part, $sgr) === 1) {
+            $code = (int)$sgr[1];
+            if ($code === 0) {
+                $styles = [];
+            } elseif ($code >= 30 && $code <= 37) {
+                $styles['foreground'] = $code;
+            } elseif ($code >= 40 && $code <= 47) {
+                $styles['background'] = $code;
+            } else {
+                $styles[$code] = $code;
+            }
+        } else {
+            $active = array_values($styles);
+            sort($active);
+            $segments[] = [$part, $active];
+        }
+    }
+    return $segments;
+}
+
+group('Ansi exposes text attributes through its helpers and dispatcher', static function (TestCase $case) {
+    $ansi = new Ansi();
+    foreach (['dim' => 2, 'underline' => 4, 'reverse' => 7, 'strikethrough' => 9] as $style => $code) {
+        $expected = $ansi->isSupported() ? "\033[{$code}mText\033[0m" : 'Text';
+        $case->expect($ansi->{$style}('Text') === $expected)->isTrue()->validate($style);
+        $case->expect($ansi->style($style, 'Text') === $expected)->isTrue()->validate($style);
+    }
+
+    $ansi->disableAnsi(true);
+    $suppliedStyle = "\033[3mExisting\033[0m";
+    $case->expect($ansi->style(['dim', 'underline', 'reverse', 'strikethrough'], $suppliedStyle) === $suppliedStyle)
+        ->isTrue()->validate();
+    $case->expect($ansi->style(['greenBg', 'underline'], $ansi->dim('Text')) === '[Text]')->isTrue()->validate();
+});
+
+group('Ansi restores enclosing attributes after adjacent and nested spans', static function (TestCase $case) {
+    $term = getenv('TERM');
+    try {
+        putenv('TERM=xterm-256color');
+        $ansi = new Ansi();
+        $adjacent = $ansi->style(
+            ['blueBg', 'dim'],
+            'a' . $ansi->green('b') . $ansi->style(['underline', 'strikethrough'], 'c') . 'd'
+        ) . 'e';
+        if (!$ansi->isSupported()) {
+            $case->expect($adjacent === '[abcd]e')->isTrue()->validate();
+            return;
+        }
+
+        $case->expect(promptsThemeStyledSegments($adjacent) === [
+            ['a', [2, 44]], ['b', [2, 32, 44]], ['c', [2, 4, 9, 44]], ['d', [2, 44]], ['e', []]
+        ])->isTrue()->validate($adjacent);
+
+        $nested = $ansi->red('a' . $ansi->green('b' . $ansi->blue('c') . 'd') . 'e') . 'f';
+        $case->expect(promptsThemeStyledSegments($nested) === [
+            ['a', [31]], ['b', [32]], ['c', [34]], ['d', [32]], ['e', [31]], ['f', []]
+        ])->isTrue()->validate($nested);
+
+        $defaultReset = $ansi->reverse("a\033[4mb\033[mc") . 'd';
+        $case->expect(promptsThemeStyledSegments($defaultReset) === [
+            ['a', [7]], ['b', [4, 7]], ['c', [7]], ['d', []]
+        ])->isTrue()->validate($defaultReset);
+
+        $case->expect($ansi->strikethrough($ansi->reverse($ansi->dim('Text'))) ===
+            "\033[9m\033[7m\033[2mText\033[0m\033[0m\033[0m")->isTrue()->validate();
+    } finally {
+        putenv($term === false ? 'TERM' : "TERM=$term");
+    }
+});
+
+group('Ansi dispatches to named styles and existing subclass hooks', static function (TestCase $case) {
+    $ansi = new class extends Ansi {
+        public function ansiStyle(int $ansiNum, string $message): string
+        {
+            return "style($ansiNum,$message)";
+        }
+
+        public function underline(string $message): string
+        {
+            return "underline($message)";
+        }
+
+        public function bg(int $int, string $message): string
+        {
+            return "background($int,$message)";
+        }
+    };
+    $actual = $ansi->style(['strikethrough', 'blueBg', 'underline', 'reverse', 'dim'], 'Text');
+    $case->expect($actual === 'style(2,style(7,underline(background(44,style(9,Text)))))')->isTrue()->validate();
+});
+
 group('Ansi disabling is reversible without treating response streams as terminals', static function (TestCase $case) {
     $term = getenv('TERM');
     try {
