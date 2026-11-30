@@ -12,7 +12,7 @@ $command = new Command();
 $command->title('Export report');
 
 try {
-    $name = $command->ask('Report name');
+    $name = $command->askValidated('Report name', ['length' => [3, 40]], 'Enter a name with 3 to 40 characters.');
     $format = $command->select('Output format', ['text' => 'Plain text', 'json' => 'JSON']);
     $sections = $command->multiSelect('Report sections', ['summary' => 'Summary', 'details' => 'Details'], ['summary']);
     $command->line();
@@ -32,8 +32,27 @@ try {
 
     $command->line();
     $command->status('Preparing report');
-    $command->progress(3, 12, 20);
-    $command->success('Export approved.');
+    $totals = ['North' => 12, 'South' => 18];
+    $report = [];
+    $bar = $command->progressBar(count($sections), width: 12);
+    try {
+        foreach ($sections as $section) {
+            $report[$section] = $section === 'summary' ? ['Total' => array_sum($totals)] : $totals;
+            $bar->advance();
+        }
+    } finally {
+        $bar->finish();
+    }
+
+    if ($format === 'json') {
+        $command->line(json_encode($report, JSON_THROW_ON_ERROR));
+    } else {
+        foreach ($report as $section => $values) {
+            $blocks->addText(ucfirst($section));
+            $blocks->table(['Region', 'Total'], array_map(null, array_keys($values), $values));
+        }
+    }
+    $command->success('Report prepared.');
 } catch (PromptException $exception) {
     $command->error($exception->getMessage());
     exit(1);

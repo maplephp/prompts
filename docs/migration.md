@@ -30,6 +30,12 @@ Check for `false` before using a workflow result. A declined confirmation, handl
 
 Selections can now use numbered input when cursor navigation is unavailable. In automated input, supply one-based positions using digits only and keep reading original choice keys from the result. A value such as `1x` retries the question. For a custom `Navigation` renderer, print one terminal row per item so relative cursor movement redraws the right lines. A recognized live terminal that cannot disable echo raises `PromptException` for masked input.
 
+## Direct validation, search, and progress
+
+- Use `askValidated()` when a direct question should retry on validation failure. Its trusted callback returns `true` to accept, matching the trusted workflow `validator` field. [Validation recipe](guide.md#validate-a-direct-answer)
+- Use `selectWithSearch()` or the `search` row type when users need to filter choices. Update piped answers to supply the filter line first, then the numbered choice. The result is still the original key. [Search recipe](guide.md#search-a-list-of-choices)
+- Use `progressBar($total)` when work determines the count. Call `advance()` after a completed operation and `finish()` if work stops early. For redirected output, expect a single `done/total` line. The existing `progress()` method still runs its fixed-length animation. [Progress recipe](guide.md#track-work-as-it-completes)
+
 ## Section callbacks
 
 `Blocks::addSection()` prints string descriptions literally, including strings that name functions or static methods. If a function name came from trusted PHP, wrap it with `Closure::fromCallable()` to invoke it as a section callback. Save and run this example from a project with the package installed.

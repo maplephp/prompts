@@ -1,6 +1,6 @@
 # MaplePHP Prompts
 
-Build PHP command-line tools with questions, menus, hidden input, validation, and formatted output. Use `Command` to control the interaction step by step or `Prompt` to run a workflow such as an installer. Both use the same terminal and piped-input support.
+Build PHP command-line tools with validated questions, searchable menus, hidden input, progress bars, and formatted output. Use `Command` to control the interaction step by step or `Prompt` to run a workflow such as an installer. Both support terminals and piped input.
 
 ## Installation
 
@@ -10,7 +10,7 @@ Prompts requires PHP 8.2 or later. Install it in your application with Composer.
 composer require maplephp/prompts
 ```
 
-The quickstarts use the API in this checkout. To try it before it is available in a release, run `composer install` in the package root and use the included demos.
+Composer installs a published release. The quickstarts and guide use the API in this checkout. To try them with the current source, run `composer install` in the package root and use the included demos or save the snippets alongside that checkout's `vendor` directory.
 
 ## Quickstart with Command
 
@@ -37,7 +37,7 @@ try {
 }
 ```
 
-Enter a report name, then choose the format. The repository demo adds multi-select, confirmation, a table, and progress output. Run it from the package root with `php examples/command.php`. [Command demo](examples/command.php)
+Enter a report name, then choose the format. The repository demo validates the report name, confirms the chosen options, and updates a progress bar as it prepares each report section. Run it from the package root with `php examples/command.php`. [Command demo](examples/command.php)
 
 ## Quickstart with Prompt
 
@@ -66,9 +66,9 @@ if ($answers === false) {
 $installer->getCommand()->success('Installation approved for ' . $answers['project'] . '.');
 ```
 
-Enter at least three characters for the project name and answer `yes` to confirm. The repository demo adds a nested workflow, list validation, and hidden input. Run it from the package root with `php examples/example.php`. [Prompt demo](examples/example.php)
+Enter at least three characters for the project name and answer `yes` to confirm. The repository demo adds a searchable environment picker, a nested workflow, list validation, and hidden input. Run it from the package root with `php examples/example.php`. [Prompt demo](examples/example.php)
 
 ## Documentation
 
-- [Package guide](docs/guide.md) covers direct input, workflow options, stored definitions, and formatted output.
+- [Package guide](docs/guide.md) includes recipes for validation, search, work-driven progress, and custom prompts, followed by the Command and workflow references.
 - [Migrating from Prompts 1.x](docs/migration.md) lists method replacements and behavior to check when upgrading.

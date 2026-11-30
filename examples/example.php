@@ -43,7 +43,7 @@ $installer->setTitle('Project installer')
         ],
         'notice' => ['type' => 'message', 'message' => 'Choose the settings for your first installation.'],
         'environment' => [
-            'type' => 'select',
+            'type' => 'search',
             'message' => 'Environment',
             'items' => ['local' => 'Local', 'staging' => 'Staging', 'production' => 'Production'],
         ],
@@ -77,7 +77,6 @@ try {
         exit(1);
     }
 
-    $command->progress(4, 12, 20);
     $command->success(sprintf(
         'Installation approved for %s %s at %s (%s).',
         $answers['firstName'],
