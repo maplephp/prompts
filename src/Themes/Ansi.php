@@ -48,13 +48,14 @@ class Ansi
     }
 
     /**
-     * Disable ANSI
+     * Disable ANSI or restore automatic terminal detection.
      * @param bool $disableAnsi
      * @return self
      */
     public function disableAnsi(bool $disableAnsi): self
     {
         $this->disableAnsi = $disableAnsi;
+        $this->hasAnsi = null;
         return $this;
     }
 
@@ -565,11 +566,12 @@ class Ansi
     }
 
     /**
-     * Move cursor to specified line
+     * Move the cursor up by the specified number of lines.
      *
      * @param int $line
      * @return string
      * @throws Exception
+     * @deprecated Use cursorUp().
      */
     public function moveCursorTo(int $line): string
     {
@@ -577,6 +579,20 @@ class Ansi
             throw new Exception("Ansi not supported by OS", 1);
         }
         return "\033[{$line}A";
+    }
+
+    /**
+     * Move the cursor up by the specified number of lines.
+     *
+     * @param int $lines
+     * @return string
+     * @throws Exception
+     */
+    public function cursorUp(int $lines): string
+    {
+        // Keep dispatching to existing overrides of the legacy cursor method.
+        /** @psalm-suppress DeprecatedMethod */
+        return $this->moveCursorTo($lines);
     }
 
     /**
@@ -679,14 +695,14 @@ class Ansi
     final public function isSupported(): bool
     {
         if ($this->disableAnsi) {
-            $this->hasAnsi = false;
+            return false;
         }
         if ($this->hasAnsi === null) {
             if (stripos(PHP_OS, 'WIN') === 0) {
                 $this->hasAnsi = false;
             } else {
-                $term = getenv('TERM') !== false ? getenv('TERM') : "";
-                $this->hasAnsi = ($term !== "" && str_contains((string)$term, 'xterm'));
+                $term = getenv('TERM');
+                $this->hasAnsi = is_string($term) && str_contains($term, 'xterm');
             }
         }
         return $this->hasAnsi;

@@ -383,11 +383,11 @@ class Navigation
             return;
         }
         // Move the cursor up to the start
-        $this->command->getStream()->write($this->command->getAnsi()->moveCursorTo($lines));
+        $this->command->getStream()->write($this->command->getAnsi()->cursorUp($lines));
         for ($i = 0; $i < $lines; $i++) {
             $this->command->getStream()->write($this->command->getAnsi()->clearDown());
         }
         // Move the cursor "back" up to the start
-        $this->command->getStream()->write($this->command->getAnsi()->moveCursorTo($lines));
+        $this->command->getStream()->write($this->command->getAnsi()->cursorUp($lines));
     }
 }

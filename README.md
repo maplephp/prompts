@@ -12,6 +12,7 @@ _Note that the prompt may not look as polished on Windows as on Unix, but it wil
 - [Available Options](#available-options)
 - [Available Prompt Types](#available-prompt-types)
 - [Command instance](#command-instance)
+- [Terminal output](#terminal-output)
 - [Progress Bar](#progress-bar)
 - [Validation](#validation-and-error-handling)
 
@@ -296,6 +297,43 @@ $command->statusMsg("Print blue status message");
 $command->approve("Print green approve message");
 $command->approve("Print red error message");
 ```
+
+## Terminal output
+
+`Command::getAnsi()` styles messages using the current terminal settings, including
+messages written to a response stream. Call `disableAnsi(true)` to turn off
+generated ANSI styles and `disableAnsi(false)` to restore automatic detection.
+Cursor-based interactions also require a terminal stream. Check
+`Command::hasCursorOutput()` before writing cursor controls. Use
+`Ansi::cursorUp($lines)` to move up by a relative number of lines. The older
+`moveCursorTo($line)` method is deprecated.
+
+```php
+$command = new \MaplePHP\Prompts\Command();
+$blocks = new \MaplePHP\Prompts\Themes\Blocks($command);
+
+$blocks->table(['Command', 'Description'], [
+    ['app list', 'List items'],
+    ['app add', 'Add an item'],
+]);
+
+$blocks->addSection('Examples', fn ($section) => $section
+    ->addExample('app add "New item"', 'Add a named item'));
+```
+
+Pass a non-empty list of headings and a list of rows with one cell per heading.
+An empty row list prints only the headings. Cells accept scalars and stringable
+objects whose text is printable UTF-8 on a single line. Line breaks, tabs, and
+cursor controls are rejected. Existing ANSI text styles are retained and take no
+space in alignment. Wide CJK characters count as two columns and combining
+marks take no extra space. Emoji widths can vary by terminal.
+
+Section descriptions given as strings are printed literally. For a function or
+method callback, use a first-class callable or a callable array. `addExample()`
+returns a new builder, as does the deprecated `addExamples()` method.
+Use `addCode()` to print PHP with optional syntax highlighting. The source text
+is preserved, including its whitespace, and plain output is available without
+the tokenizer extension.
 
 ## Progress Bar
 
