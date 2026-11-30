@@ -1,131 +1,91 @@
 #!/usr/bin/env php
 <?php
-/**
- * You will need to composer install for the root directory directory 
- * e.g. where "composer.json" exists for the example to work.
- *
- * @example cd /path/to/Prompts/examples/
- *          php example.php
- */
 
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
+declare(strict_types=1);
 
-$dir = realpath(dirname(__FILE__)."/..");
-
-
-if(!is_file("{$dir}/vendor/autoload.php")) {
-    echo "\nYou will need to run `composer install` in the root directory of\n";
-    echo "the Promps library where composer.json exists for the example to work.\n\n";
-    die();
-}
-
-require_once("{$dir}/vendor/autoload.php");
-
-use MaplePHP\Prompts\Command;
+use MaplePHP\Prompts\Exceptions\PromptException;
 use MaplePHP\Prompts\Prompt;
 
-$command = new Command();
-$inp = new Prompt();
+require dirname(__DIR__) . '/vendor/autoload.php';
 
-$inp->setTitle("Your prompt title");
-$inp->setDescription("Your prompt description, lorem ipsum dolor");
+$installer = new Prompt();
+$command = $installer->getCommand();
 
-$inp->set([
-    "firstname" => [
-        "type" => "text",
-        "message" => "First name",
-        "validate" => [
-            "length" => [1,200]
+$installer->setTitle('Project installer')
+    ->setDescription('Collect installation settings and review your choices.')
+    ->set([
+        'firstName' => [
+            'message' => 'First name',
+            'validate' => ['length' => [1, 200]],
+            'error' => 'Enter a first name.',
         ],
-        "error" => "Required"
-    ],
-    "lastname" => [
-        "type" => "text",
-        "message" => "Last name",
-        "default" => "Doe",
-        "error" => "The last name must be more then 2 characters!",
-        "validate" => function($input) {
-            return (strlen($input) < 3);
-        }
-    ],
-    "email" => [
-        "type" => "text",
-        "message" => "email",
-        "validate" => [
-            "length" => [1,200],
-            "email" => [],
-        ]
-    ],
-    "ssl" => [
-        "type" => "toggle",
-        "message" => "Do you want SSL",
-    ],
-    "url" => [
-        "type" => "continue",
-        "items" => function($value) {
-            return [
-                "url" => [
-                    "type" => "text",
-                    "message" => ((int)$value === 1)  ? "Secure URL" : "Insecure URL"
-                ]
-            ];
-        }
-    ],
-    "message" => [
-        "type" => "message", // Will be excluded form the end result array!
-        "message" => "Lorem ipsum dolor",
-    ],
-    "select" => [
-        "type" => "select",
-        "message" => "Select item bellow",
-        "items" => [
-            "Lorem 1",
-            "Lorem 2",
-            "Lorem 3"
+        'lastName' => [
+            'message' => 'Last name',
+            'default' => 'Doe',
+            'validator' => static fn (string $value): bool => strlen($value) >= 3,
+            'error' => 'Enter at least three characters.',
         ],
-    ],
-    "keyword" => [
-        "type" => "list",
-        "message" => "Keywords",
-        "validate" => [
-            "length" => [1,200],
-            "number" => []
+        'email' => [
+            'message' => 'Email',
+            'validate' => ['isEmail' => []],
+            'error' => 'Enter a valid email address.',
         ],
-        "error" => function($errorType, $input, $row) {
-            if($errorType === "length") {
-                return "Is required";
-            }
-            return "Must be a number";
-
-        }
-    ],
-    "password" => [
-        "type" => "password",
-        "message" => "Password",
-        "validate" => [
-            "length" => [1,200]
-        ]
-    ],
-    "confirm" => [
-        "type" => "confirm",
-        "message" => "Do you wish to continue?",
-        "confirm" => "Continuing..."
-    ]
-]);
+        'ssl' => ['type' => 'toggle', 'message' => 'Use SSL?'],
+        'site' => [
+            'type' => 'continue',
+            'items' => static fn (int $ssl): array => [
+                'url' => [
+                    'message' => $ssl === 1 ? 'Secure URL' : 'Insecure URL',
+                    'validate' => ['isUrl' => []],
+                    'error' => 'Enter a full URL.',
+                ],
+            ],
+        ],
+        'notice' => ['type' => 'message', 'message' => 'Choose the settings for your first installation.'],
+        'environment' => [
+            'type' => 'select',
+            'message' => 'Environment',
+            'items' => ['local' => 'Local', 'staging' => 'Staging', 'production' => 'Production'],
+        ],
+        'features' => [
+            'type' => 'multiselect',
+            'message' => 'Optional features',
+            'items' => ['reports' => 'Reports', 'alerts' => 'Alerts'],
+            'default' => ['reports'],
+        ],
+        'groupIds' => [
+            'type' => 'list',
+            'message' => 'Group IDs',
+            'validate' => ['isRequired' => [], 'isNumber' => []],
+            'error' => static fn (?string $rule): string => $rule === 'isRequired'
+                ? 'Enter at least one group ID.'
+                : 'Every group ID must be a number.',
+        ],
+        'password' => [
+            'type' => 'password',
+            'message' => 'Administrator password',
+            'validate' => ['length' => [8, 200]],
+            'error' => 'Enter a password with 8 to 200 characters.',
+        ],
+        'confirm' => ['type' => 'confirm', 'message' => 'Approve these settings?', 'confirm' => 'Settings accepted'],
+    ]);
 
 try {
-    $prompt = $inp->prompt();
-    if($prompt) $command->progress(1, 100, function($i, $length) {
-        return 20;
-    });
-    print_r($prompt);
+    $answers = $installer->prompt();
+    if ($answers === false) {
+        $command->warning('Installation cancelled.');
+        exit(1);
+    }
 
-} catch (\MaplePHP\Prompts\Exceptions\PromptException $e) {
-    $command->error($e->getMessage());
+    $command->progress(4, 12, 20);
+    $command->success(sprintf(
+        'Installation approved for %s %s at %s (%s).',
+        $answers['firstName'],
+        $answers['lastName'],
+        $answers['site']['url'],
+        $answers['environment']
+    ));
+} catch (PromptException $exception) {
+    $command->error($exception->getMessage());
+    exit(1);
 }
-
-
-
-
