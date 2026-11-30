@@ -2,9 +2,12 @@
 
 namespace MaplePHP\Prompts;
 
+use MaplePHP\Prompts\Exceptions\PromptException;
+
 /**
  * Class SttyWrapper
  * @package MaplePHP\Prompts
+ * @api
  */
 class SttyWrapper
 {
@@ -132,5 +135,79 @@ class SttyWrapper
             return ($returnStatus === 0);
         }
         return false;
+    }
+
+    /**
+     * @internal
+     * @return array{int, int} Terminal rows and columns.
+     */
+    public function terminalSize(): array
+    {
+        try {
+            return $this->parseSize($this->runStty('size'));
+        } catch (PromptException) {
+            return [24, 80];
+        }
+    }
+
+    /**
+     * @internal
+     * @param resource $terminal The terminal to measure.
+     * @return array{int, int} Terminal rows and columns.
+     */
+    public function outputTerminalSize($terminal): array
+    {
+        if (!function_exists('proc_open') || !$this->isUnix()) {
+            return [24, 80];
+        }
+        // stty queries its input descriptor. Supply the output terminal even when stdin is redirected.
+        $process = proc_open(['stty', 'size'], [$terminal, ['pipe', 'w'], ['redirect', 1]], $pipes);
+        if (!is_resource($process)) {
+            return [24, 80];
+        }
+        $size = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        return proc_close($process) === 0 && $size !== false ? $this->parseSize($size) : [24, 80];
+    }
+
+    /** @return array{int, int} */
+    private function parseSize(string $size): array
+    {
+        if (preg_match('/\A([0-9]+)\s+([0-9]+)\z/', trim($size), $parts) !== 1) {
+            return [24, 80];
+        }
+        return [(int)$parts[1] ?: 24, (int)$parts[2] ?: 80];
+    }
+
+    /**
+     * Apply settings to standard input for the duration of a terminal operation.
+     *
+     * @template T
+     * @param callable(): T $callback
+     * @return T
+     * @throws PromptException
+     */
+    public function withTerminalMode(callable $callback, string ...$settings): mixed
+    {
+        $previous = $this->runStty('-g');
+        try {
+            $this->runStty(...$settings);
+            return $callback();
+        } finally {
+            $this->runStty($previous);
+        }
+    }
+
+    private function runStty(string ...$settings): string
+    {
+        if (!function_exists('exec') || !$this->isUnix()) {
+            throw new PromptException('Could not configure the terminal with stty.');
+        }
+        $arguments = implode(' ', array_map('escapeshellarg', $settings));
+        $state = exec("stty $arguments 2>/dev/null", $output, $status);
+        if ($status !== 0 || $state === false) {
+            throw new PromptException('Could not configure the terminal with stty.');
+        }
+        return $state;
     }
 }

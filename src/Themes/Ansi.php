@@ -8,6 +8,7 @@ use InvalidArgumentException;
 /**
  * Class Ansi
  * @package MaplePHP\Prompts
+ * @api
  */
 class Ansi
 {
@@ -48,13 +49,14 @@ class Ansi
     }
 
     /**
-     * Disable ANSI
+     * Disable ANSI or restore automatic terminal detection.
      * @param bool $disableAnsi
      * @return self
      */
     public function disableAnsi(bool $disableAnsi): self
     {
         $this->disableAnsi = $disableAnsi;
+        $this->hasAnsi = null;
         return $this;
     }
 
@@ -68,7 +70,10 @@ class Ansi
     public function ansiStyle(int $ansiNum, string $message): string
     {
         if ($this->isSupported()) {
-            return "\033[{$ansiNum}m$message\033[0m";
+            $start = "\033[{$ansiNum}m";
+            // Resume the enclosing style after internal resets. Keep trailing resets contiguous.
+            $message = preg_replace('/\x1b\[0?m(?!\x1b\[0?m|\z)/', '$0' . $start, $message) ?? $message;
+            return $start . $message . "\033[0m";
         }
         return $message;
     }
@@ -99,7 +104,7 @@ class Ansi
     public function dashedLine(int $lineLength, int $color = 90): string
     {
         $thin = $this->supportsUnicode() ? "\u{200A}" : "";
-        $line = str_repeat("─$thin", round($lineLength/2));
+        $line = str_repeat("─$thin", (int)round($lineLength/2));
         if ($this->isSupported()) {
             return "\033[1;{$color}m$line\033[0m";
         }
@@ -130,6 +135,17 @@ class Ansi
     }
 
     /**
+     * Dim input
+     *
+     * @param string $message
+     * @return string
+     */
+    public function dim(string $message): string
+    {
+        return $this->ansiStyle(2, $message);
+    }
+
+    /**
      * Italic input
      *
      * @param string $message
@@ -138,6 +154,39 @@ class Ansi
     public function italic(string $message): string
     {
         return $this->ansiStyle(3, $message);
+    }
+
+    /**
+     * Underline input
+     *
+     * @param string $message
+     * @return string
+     */
+    public function underline(string $message): string
+    {
+        return $this->ansiStyle(4, $message);
+    }
+
+    /**
+     * Reverse input foreground and background colors
+     *
+     * @param string $message
+     * @return string
+     */
+    public function reverse(string $message): string
+    {
+        return $this->ansiStyle(7, $message);
+    }
+
+    /**
+     * Strike through input
+     *
+     * @param string $message
+     * @return string
+     */
+    public function strikethrough(string $message): string
+    {
+        return $this->ansiStyle(9, $message);
     }
 
     /**
@@ -565,11 +614,12 @@ class Ansi
     }
 
     /**
-     * Move cursor to specified line
+     * Move the cursor up by the specified number of lines.
      *
      * @param int $line
      * @return string
      * @throws Exception
+     * @deprecated Use cursorUp().
      */
     public function moveCursorTo(int $line): string
     {
@@ -577,6 +627,20 @@ class Ansi
             throw new Exception("Ansi not supported by OS", 1);
         }
         return "\033[{$line}A";
+    }
+
+    /**
+     * Move the cursor up by the specified number of lines.
+     *
+     * @param int $lines
+     * @return string
+     * @throws Exception
+     */
+    public function cursorUp(int $lines): string
+    {
+        // Keep dispatching to existing overrides of the legacy cursor method.
+        /** @psalm-suppress DeprecatedMethod */
+        return $this->moveCursorTo($lines);
     }
 
     /**
@@ -679,14 +743,14 @@ class Ansi
     final public function isSupported(): bool
     {
         if ($this->disableAnsi) {
-            $this->hasAnsi = false;
+            return false;
         }
         if ($this->hasAnsi === null) {
             if (stripos(PHP_OS, 'WIN') === 0) {
                 $this->hasAnsi = false;
             } else {
-                $term = getenv('TERM') !== false ? getenv('TERM') : "";
-                $this->hasAnsi = ($term !== "" && str_contains((string)$term, 'xterm'));
+                $term = getenv('TERM');
+                $this->hasAnsi = is_string($term) && str_contains($term, 'xterm');
             }
         }
         return $this->hasAnsi;

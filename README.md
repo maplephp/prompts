@@ -1,505 +1,318 @@
 # MaplePHP Prompts
 
-PHP Prompts is a pretty, interactive, lightweight, and user-friendly CLI (Command Line Interface) PHP library designed for seamless use across Linux, Unix, Darwin, and Windows. It allows you to create and manage user prompts in a command-line environment, enabling the collection of various types of input with built-in validation and feedback.
+Interactive questions, menus, and formatted output for PHP console applications.
 
-![Prompt demo](http://wazabii.se/github-assets/maplephp-prompt-v2.gif)
+Use `Command` to ask questions from your own PHP code, or `Prompt` to collect a set of answers from an array of steps. Prompts works independently of the MaplePHP framework.
 
-_Note that the prompt may not look as polished on Windows as on Unix, but it will work just as well._
+[Command](#start-with-command) · [Prompt](#build-an-installer-with-prompt) · [Validation](#validation) · [Choices](#search-and-multiple-choices) · [Progress](#progress) · [ANSI](#ansi-styling) · [Reference](#command-reference)
 
-### Table of Contents
-- [Installation](#installation)
-- [Usage Example](#usage-example)
-- [Available Options](#available-options)
-- [Available Prompt Types](#available-prompt-types)
-- [Command instance](#command-instance)
-- [Progress Bar](#progress-bar)
-- [Validation](#validation-and-error-handling)
+## Install
 
-## Installation
+Prompts requires PHP 8.2 or later. Install it in your application with Composer.
 
-To install PHP Prompts, use Composer:
-
-```bash
+```sh
 composer require maplephp/prompts
 ```
 
-## Usage Example
+## Start with Command
 
-Below is an example demonstrating how to use the PHP Prompts library to create interactive prompts and validate user input.
-
-### Step-by-Step Guide
-
-1. **Initialize**
+Add a question wherever your script needs an answer. Save this as `setup.php` beside your `vendor` directory and run `php setup.php`.
 
 ```php
-$prompt = new \MaplePHP\Prompts\Prompt();
+<?php
+
+require __DIR__ . '/vendor/autoload.php';
+
+use MaplePHP\Prompts\Command;
+
+$cli = new Command();
+
+$name = $cli->ask('Project name');
+$database = $cli->select('Database', [
+    'sqlite' => 'SQLite',
+    'mysql' => 'MySQL',
+    'pgsql' => 'PostgreSQL',
+]);
+
+$cli->success("Settings collected for $name ($database).");
 ```
 
-2. **Set the Title and Description for the Prompts**
+Use the arrow keys to move and Enter to choose. Selecting **MySQL** returns `'mysql'`, the array key, so your code gets a stable value while the menu can use a readable label.
 
-   This step is optional but provides context for the user.
+Menus automatically offer numbered choices when arrow-key navigation is unavailable.
 
-   ```php
-   $prompt->setTitle("Hello there!");
-   $prompt->setDescription("We need your contact information to stay in touch, thank you.");
-   ```
+## Build an installer with Prompt
 
-3. **Define the Prompts**
+Define the questions, defaults, and validation rules in an array, then collect the answers with `prompt()`.
 
-    Define the prompts and their respective settings, including type, message, validation rules, and error messages.
-   ```php
-   $prompt->set([
-        "name" => [
-            "type" => "text",
-            "message" => "Full Name",
-            "validate" => [
-                "length" => [1,200]
-            ]
-        ],
-        "email" => [
-            "type" => "text",
-            "message" => "Email",
-            "validate" => [
-                "length" => [1,200],
-                "email" => []
-            ],
-            "error" => "The email address entered is not valid."
-        ],
-        "newsletter" => [
-            "type" => "toggle",
-            "message" => "Receive newsletter?",
-        ],
-        "method" => [
-            "type" => "select",
-            "message" => "Preferred contact method?",
-            "items" => [
-                "email" => "Email",
-                "phone" => "Phone"
-            ],
-        ],
-        "contactByPhone" => [
-            "type" => "continue",
-            "items" => function($prevVal) {
-                if($prevVal === "phone") {
-                    return [
-                        "phone" => [
-                            "type" => "text",
-                            "message" => "Phone",
-                            "validate" => [
-                                "length" => [1,30],
-                                "phone" => []
-                            ]
-                        ]
-                    ];
-                }
-                return false;
-            }
-        ],
-        "confirm" => [
-            "type" => "confirm",
-            "message" => "Do you wish to continue?"
-        ]
-   ]);
-      ```
-4. **Execute the Prompt**
+```php
+<?php
 
-    Prompt the user for input based on the defined prompts above. The collected user input will be saved in the `$prompt` variable.
+require __DIR__ . '/vendor/autoload.php';
 
-    ```php
-    // Execute the prompt
-    $prompt = $prompt->prompt();
-    // Print out the user inputs
-    print_r($prompt); 
-    ```
+use MaplePHP\Prompts\Prompt;
 
+$steps = [
+    'name' => [
+        'message' => 'Project name',
+        'default' => 'atlas',
+        'validate' => ['length' => [3, 40]],
+        'error' => 'Use between 3 and 40 characters.',
+    ],
+    'database' => [
+        'type' => 'select',
+        'message' => 'Database',
+        'items' => ['sqlite' => 'SQLite', 'mysql' => 'MySQL'],
+    ],
+    'approved' => [
+        'type' => 'confirm',
+        'message' => 'Create this project?',
+    ],
+];
 
-## Available Options
+$installer = (new Prompt())->setTitle('New project')->set($steps);
+$answers = $installer->prompt();
 
-1. **type**
-   - **Description**: Specifies the type of the prompt (e.g., `text`, `password`, `toggle`, `select`, `list`, `continue`, `message`, `confirm`).
-   - **Example**: `"type" => "text"`
+if ($answers === false) {
+    exit(1);
+}
 
-2. **message**
-   - **Description**: The message or question displayed to the user.
-   - **Example**: `"message" => "Enter your full name"`
+$installer->getCommand()->success(
+    "Settings approved for {$answers['name']} ({$answers['database']})."
+);
+```
 
-3. **default**
-   - **Description**: A default value for the prompt, used if the user does not provide input.
-   - **Example**: `"default" => "Your default value"`
+Pressing Enter at the project name uses `atlas`. Choosing SQLite and answering `yes` to the confirmation produces this result.
 
-4. **items**
-   - **Description**: An array of items to choose from, used with `select` type prompts.
-   - **Example**: `"items" => ["Option 1", "Option 2", "Option 3"]`
+```php
+['name' => 'atlas', 'database' => 'sqlite', 'approved' => 1]
+```
 
-5. **validate**
-   - **Description**: Validation rules for the input. Can be an array of rules or a custom function.
-   - **Examples**:
-     - Length validation: `"validate" => ["length" => [1, 200]]`
-     - Custom function validation: 
-       ```php
-       "validate" => function($input) {
-           return strlen($input) >= 3;
-       }
-       ```
+The array keys become the keys in your answers. Invalid input repeats the question with your error message. A declined confirmation, exhausted input, or handled interrupt returns `false`.
 
-6. **error**
-   - **Description**: Error message or function to display when validation fails.
-   - **Examples**:
-     - Static message: `"error" => "Input is required"`
-     - Custom function error:
-       ```php
-       "error" => function($errorType, $input, $row) {
-           if ($errorType === "length") {
-               return "Is required";
-           }
-           return "Must be a number";
-       }
-       ```
+### Reuse the same questions
 
-7. **confirm**
-   - **Description**: Message to display upon user confirmation, used with `confirm` type prompts.
-   - **Example**: `"confirm" => "Are you sure you want to continue?"`
+`prompt()` consumes completed steps. To run the whole installer again, reload them with `set($steps)`.
 
-## Available Prompt Types
+For definitions you want to run repeatedly or load from storage, use `runDefinition()`.
 
-### Summary
+```php
+$installer = new Prompt();
+$answers = $installer->runDefinition($steps);
+```
 
-- **text**: Prompts for regular text input.
-- **password**: Prompts for masked password input.
-- **toggle**: Asks a yes/no question.
-- **select**: Provides a list of options for selection.
-- **list**: Prompts for a comma-separated list of values.
-- **continue**: Continue with input dependent on previous value 
-- **message**: Displays a message (no input).
-- **confirm**: Asks for confirmation before proceeding.
+Each call starts from the first step. You can also load `$steps` with `json_decode($json, true)` from a file or database. Stored definitions support literal text, choices, nested arrays, and supported validation rules. The full definition is checked before any questions are asked.
 
-### Details
+PHP callbacks belong in workflows built with `set()`. An `items` callback on a `continue` step receives the previous answer and returns follow-up steps, or `false` to skip them. For example, a MySQL choice can lead to host and password questions while SQLite skips them. Nested answers are grouped under the `continue` step’s key.
 
-1. **text**
-   - **Description**: Prompts the user for regular text input.
-   - **Usage Example**:
-     ```php
-     "firstname" => [
-         "type" => "text",
-         "message" => "First name"
-     ]
-     ```
+### Question types
 
-2. **password**
-   - **Description**: Prompts the user for password input, masking the characters as they are typed.
-   - **Usage Example**:
-     ```php
-     "password" => [
-         "type" => "password",
-         "message" => "Password"
-     ]
-     ```
+| Type | Answer |
+| --- | --- |
+| `text` (default) | A string. A blank answer uses `default` when supplied. |
+| `password`, `mask`, `invisible` | A hidden string. |
+| `select`, `search` | The original key of the chosen item. |
+| `multiselect` | The selected keys in definition order. `default` holds initially selected keys. |
+| `list` | An array of trimmed, comma-separated strings. |
+| `toggle` | `1` for yes or `0` for no. |
+| `confirm` | `1` for yes. Answering no stops the workflow. |
+| `continue` | Nested answers, or `true` when a callback skips the step. |
+| `message` | Prints a notice without adding an answer. |
 
-3. **toggle**
-   - **Description**: Asks the user a yes/no question.
-   - **Usage Example**:
-     ```php
-     "ssl" => [
-         "type" => "toggle",
-         "message" => "Do you want SSL?"
-     ]
-     ```
+## Validation
 
-4. **select**
-   - **Description**: Provides a list of options for the user to choose from.
-   - **Usage Example**:
-     ```php
-     "select" => [
-         "type" => "select",
-         "message" => "Select an item below",
-         "items" => [
-             "Lorem 1",
-             "Lorem 2",
-             "Lorem 3"
-         ]
-     ]
-     ```
+The shorter examples below build on the first script, using its `$cli` instance and Composer autoloader.
 
-5. **list**
-   - **Description**: Prompts the user for a comma-separated list of values.
-   - **Usage Example**:
-     ```php
-     "keyword" => [
-         "type" => "list",
-         "message" => "Keywords"
-     ]
-     ```
-5. **continue**
-    - **Description**: Continue with input dependent on previous value.
-    - **Usage Example**:
-      ```php
-      "continue" => [
-         "type" => "continue",
-         "items" => function($prevVal) {
-            if($prevVal === "phone") {
-                return [
-                    "phone" => [
-                        "type" => "text",
-                        "message" => "Phone",
-                        "validate" => [
-                            "length" => [1,30],
-                            "phone" => []
-                        ]
-                    ]
-                ];
-            }
-            return false;
+`askValidated()` keeps asking until an answer passes your rules.
+
+```php
+$email = $cli->askValidated(
+    'Administrator email',
+    ['isEmail' => []],
+    'Please enter a valid email address.'
+);
+```
+
+```text
+Administrator email: alex
+Please enter a valid email address.
+Administrator email: alex@example.com
+```
+
+Rules come from MaplePHP Validate. Each name takes an array of arguments, so `['length' => [3, 40]]` accepts between 3 and 40 characters. Put several rules in the same map to require them all to pass. Use the same maps under a Prompt step’s `validate` field.
+
+For application-specific checks, pass a callback that returns `true` to accept the answer.
+
+```php
+$slug = $cli->askValidated(
+    'Project slug',
+    static fn (string $value): bool => preg_match('/\A[a-z0-9-]+\z/', $value) === 1,
+    'Use lowercase letters, numbers, and hyphens.'
+);
+```
+
+In a Prompt step, put that callback under `validator`. The older callable `validate` has the opposite convention, with `true` requesting a retry. Use one validation field per step.
+
+## Search and multiple choices
+
+`selectWithSearch()` filters a list as the user types.
+
+```php
+$timezone = $cli->selectWithSearch('Timezone', [
+    'Europe/Stockholm' => 'Stockholm',
+    'Europe/London' => 'London',
+    'America/New_York' => 'New York',
+    'America/Los_Angeles' => 'Los Angeles',
+]);
+```
+
+Type `los` to find Los Angeles. Pressing Enter returns `'America/Los_Angeles'`. Search matches a case-insensitive, literal part of the label. Backspace edits the filter, and the arrows move through the results. A Prompt definition uses `'type' => 'search'` with the same `items` map.
+
+`multiSelect()` lets the user choose several items.
+
+```php
+$features = $cli->multiSelect('Include in this project', [
+    'api' => 'API endpoints',
+    'mail' => 'Email notifications',
+    'reports' => 'Reports',
+], defaults: ['api']);
+```
+
+Use Space to toggle an item and Enter to accept. The answer contains original keys such as `['api', 'reports']`. An empty selection returns `[]`.
+
+## Progress
+
+Create a bar with the amount of work to do, then call `advance()` after each item finishes. This example calculates checksums for the library’s PHP source files.
+
+```php
+$files = glob(__DIR__ . '/vendor/maplephp/prompts/src/*.php') ?: [];
+$checksums = [];
+$bar = $cli->progressBar(count($files), width: 24);
+
+try {
+    foreach ($files as $file) {
+        $hash = hash_file('sha256', $file);
+        if ($hash === false) {
+            throw new RuntimeException("Could not read $file.");
         }
-      ]
-      ```
-6. **message**
-   - **Description**: Displays a message to the user. This type does not collect input and will be excluded from the end result array.
-   - **Usage Example**:
-     ```php
-     "message" => [
-         "type" => "message",
-         "message" => "Lorem ipsum dolor"
-     ]
-     ```
-
-7. **confirm**
-   - **Description**: Asks the user for confirmation before proceeding. Can display a custom confirmation message.
-   - **Usage Example**:
-     ```php
-     "confirm" => [
-         "type" => "confirm",
-         "message" => "Do you wish to continue?"
-     ]
-     ```
-
-These prompt types enable a variety of user interactions in a CLI environment, making it easy to collect and validate different kinds of input using the PHP Prompts library.
-
-## Command instance
-You also execute some of the prompt above command directly with the Command class.
-
-```php
-$command = new \MaplePHP\Prompts\Command();
-// Print messages and return input
-$input = $command->message("Text field", true);
-$input = $command->mask("Masked input (password)");
-$input = $command->toggle("Toggle yes/no");
-$input = $command->select("Choose a value", [
-    //...
-]);
-$input = $command->list("Comma seperated list");
-$input = $command->confirm("Confirm");
-
-// Print messages
-$command->message("Print message");
-$command->title("Print bolded message");
-$command->statusMsg("Print blue status message");
-$command->approve("Print green approve message");
-$command->approve("Print red error message");
+        $checksums[$file] = $hash;
+        $bar->advance();
+    }
+} finally {
+    $bar->finish();
+}
 ```
 
-## Progress Bar
+A terminal updates one line. For three files, the final line is the following.
 
-The `progress` method of the `Command` class allows displaying a progress bar with customizable sleep intervals to indicate ongoing operations.
-
-```php
-$command = new \MaplePHP\Prompts\Command();
-$command->progress(1, 100, function($i, $length) {
-    return 20;
-});
+```text
+[========================] 3/3
 ```
 
-## Validation and Error Handling
+Reaching the total finishes automatically. `finish()` also closes a partial bar at its actual count, such as `1/3` if work stopped after the first file. Redirected output gets one plain count line. You can advance by a batch with `advance(10)`.
 
-Each prompt can have validation rules and custom error messages. Validation can be defined using built-in rules (e.g., length, email) or custom functions. Errors can be specified as static messages or dynamic functions based on the error type.
+## ANSI styling
 
-### Validation List
-
-1. **required**
-   - **Description**: Checks if the value is not empty (e.g., not `""`, `0`, `NULL`).
-   - **Usage**: `"required" => []`
-
-2. **length**
-   - **Description**: Checks if the string length is between a specified start and end length.
-   - **Usage**: `"length" => [1, 200]`
-
-3. **email**
-   - **Description**: Validates email addresses.
-   - **Usage**: `"email" => []`
-
-4. **number**
-   - **Description**: Checks if the value is numeric.
-   - **Usage**: `"number" => []`
-
-5. **min**
-   - **Description**: Checks if the value is greater than or equal to a specified minimum.
-   - **Usage**: `"min" => [10]`
-
-6. **max**
-   - **Description**: Checks if the value is less than or equal to a specified maximum.
-   - **Usage**: `"max" => [100]`
-
-7. **url**
-   - **Description**: Checks if the value is a valid URL (http|https is required).
-   - **Usage**: `"url" => []`
-
-8. **phone**
-   - **Description**: Validates phone numbers.
-   - **Usage**: `"phone" => []`
-
-9. **date**
-   - **Description**: Checks if the value is a valid date with the specified format.
-   - **Usage**: `"date" => ["Y-m-d"]`
-
-10. **dateTime**
-    - **Description**: Checks if the value is a valid date and time with the specified format.
-    - **Usage**: `"dateTime" => ["Y-m-d H:i"]`
-
-11. **bool**
-    - **Description**: Checks if the value is a boolean.
-    - **Usage**: `"bool" => []`
-
-12. **oneOf**
-    - **Description**: Validates if one of the provided conditions is met.
-    - **Usage**: `"oneOf" => [["length", [1, 200]], "email"]`
-
-13. **allOf**
-    - **Description**: Validates if all of the provided conditions are met.
-    - **Usage**: `"allOf" => [["length", [1, 200]], "email"]`
-
-14. **float**
-    - **Description**: Checks if the value is a float.
-    - **Usage**: `"float" => []`
-
-15. **int**
-    - **Description**: Checks if the value is an integer.
-    - **Usage**: `"int" => []`
-
-16. **positive**
-    - **Description**: Checks if the value is a positive number.
-    - **Usage**: `"positive" => []`
-
-17. **negative**
-    - **Description**: Checks if the value is a negative number.
-    - **Usage**: `"negative" => []`
-
-18. **validVersion**
-    - **Description**: Checks if the value is a valid version number.
-    - **Usage**: `"validVersion" => [true]`
-
-19. **versionCompare**
-    - **Description**: Validates and compares if a version is equal/more/equalMore/less... e.g., than withVersion.
-    - **Usage**: `"versionCompare" => ["1.0.0", ">="]`
-
-20. **zip**
-    - **Description**: Validates ZIP codes within a specified length range.
-    - **Usage**: `"zip" => [5, 9]`
-
-21. **hex**
-    - **Description**: Checks if the value is a valid hex color code.
-    - **Usage**: `"hex" => []`
-
-22. **age**
-    - **Description**: Checks if the value represents an age equal to or greater than the specified minimum.
-    - **Usage**: `"age" => [18]`
-
-23. **domain**
-    - **Description**: Checks if the value is a valid domain.
-    - **Usage**: `"domain" => [true]`
-
-24. **dns**
-    - **Description**: Checks if the host/domain has a valid DNS record (A, AAAA, MX).
-    - **Usage**: `"dns" => []`
-
-25. **matchDNS**
-    - **Description**: Matches DNS records by searching for a specific type and value.
-    - **Usage**: `"matchDNS" => [DNS_A]`
-
-26. **equal**
-    - **Description**: Checks if the value is equal to a specified value.
-    - **Usage**: `"equal" => ["someValue"]`
-
-27. **notEqual**
-    - **Description**: Checks if the value is not equal to a specified value.
-    - **Usage**: `"notEqual" => ["someValue"]`
-
-28. **string**
-    - **Description**: Checks if the value is a string.
-    - **Usage**: `"string" => []`
-
-29. **equalLength**
-    - **Description**: Checks if the string length is equal to a specified length.
-    - **Usage**: `"equalLength" => [10]`
-
-30. **lossyPassword**
-    - **Description**: Validates password with allowed characters `[a-zA-Z\d$@$!%*?&]` and a minimum length.
-    - **Usage**: `"lossyPassword" => [8]`
-
-31. **strictPassword**
-    - **Description**: Validates strict password with specific character requirements and a minimum length.
-    - **Usage**: `"strictPassword" => [8]`
-
-32. **pregMatch**
-    - **Description**: Validates if the value matches a given regular expression pattern.
-    - **Usage**: `"pregMatch" => ["a-zA-Z"]`
-
-33. **atoZ**
-    - **Description**: Checks if the value consists of characters between `a-z` or `A-Z`.
-    - **Usage**: `"atoZ" => []`
-
-34. **lowerAtoZ**
-    - **Description**: Checks if the value consists of lowercase characters between `a-z`.
-    - **Usage**: `"lowerAtoZ" => []`
-
-35. **upperAtoZ**
-    - **Description**: Checks if the value consists of uppercase characters between `A-Z`.
-    - **Usage**: `"upperAtoZ" => []`
-
-36. **isArray**
-    - **Description**: Checks if the value is an array.
-    - **Usage**: `"isArray" => []`
-
-37. **isObject**
-    - **Description**: Checks if the value is an object.
-    - **Usage**: `"isObject" => []`
-
-38. **boolVal**
-    - **Description**: Checks if the value is a boolean-like value (e.g., "on", "yes", "1", "true").
-    - **Usage**: `"boolVal" => []`
-
-### Usage Example
-
-Here is an example of how to use the validation functions in the prompt library:
+Style a heading, highlight a choice, or give your questions a look that fits your tool. ANSI helpers return strings, so you can use them with questions and output alike.
 
 ```php
-$inp->set([
-    "firstname" => [
-        "type" => "text",
-        "message" => "First name",
-        "validate" => [
-            "length" => [1, 200],
-            "required" => []
-        ],
-        "error" => "Required"
-    ],
-    "email" => [
-        "type" => "text",
-        "message" => "Email",
-        "validate" => [
-            "length" => [1, 200],
-            "email" => []
-        ]
-    ],
-    "age" => [
-        "type" => "text",
-        "message" => "Age",
-        "validate" => [
-            "number" => [],
-            "min" => [18]
-        ]
-    ]
+$ansi = $cli->getAnsi();
+
+$cli->line($ansi->blueBg(' ATLAS '));
+$cli->line($ansi->dim('Choose a name for your project.'));
+$name = $cli->ask($ansi->cyan('Project ' . $ansi->bold('name') . ' to create'));
+```
+
+The question is cyan, with `name` in bold. The cyan style resumes after the bold word. You can also apply several styles at once with `$ansi->style(['bold', 'cyan'], $text)`.
+
+| Style | Methods |
+| --- | --- |
+| Text | `bold()`, `dim()`, `italic()`, `underline()`, `reverse()`, `strikethrough()` |
+| Colors | `black()`, `red()`, `green()`, `yellow()`, `blue()`, `magenta()`, `cyan()`, `white()`, `grey()` |
+| Bright colors | `brightBlack()`, `brightRed()`, through to `brightWhite()`. |
+| Backgrounds | `redBg()`, `blueBg()`, and the corresponding variant for each base color, including bright variants. |
+
+`disableAnsi(true)` turns off generated styles. Text stays readable, and background labels use brackets. The example above becomes the following.
+
+```text
+[ ATLAS ]
+Choose a name for your project.
+Project name to create: atlas
+```
+
+Passing `false` restores automatic detection. Style detection uses `TERM` and the OS. For cursor movement in a custom renderer, check `$cli->hasCursorOutput()` first.
+
+## Tables and help text
+
+`Blocks` writes aligned tables and help sections through your command.
+
+```php
+use MaplePHP\Prompts\Themes\Blocks;
+
+$blocks = new Blocks($cli);
+$blocks->table(['Setting', 'Value'], [
+    ['Project', 'atlas'],
+    ['Database', 'SQLite'],
 ]);
 ```
 
-## Conclusion
+```text
+Setting   Value
+Project   atlas
+Database  SQLite
+```
 
-PHP Prompts provides a straightforward way to create interactive command-line interfaces in PHP. By defining prompts, validation rules, and error messages, developers can easily gather and validate user input in a CLI environment.
+Colors and multibyte text are accounted for when aligning columns. `addSection()` groups help text, `addOption()` describes a flag, and `addExample()` adds a usage example. Chain `addOption()` and `addExample()` inside a section callback and return the resulting builder. `addCode($php)` prints a PHP snippet with syntax highlighting.
+
+For a custom menu, use `Navigation::navigate($message, $items, $renderer)`. The renderer receives the focused index and ordered labels. Print one short line per choice so the menu can redraw in place. After selection, `getValue()` returns the original key and `getItem()` returns its label.
+
+## Terminals, pipes, and input handling
+
+Arrow-key menus use Unix terminal controls. Windows, piped input, and redirected output use numbered choices. Search reads a filter line followed by a choice number. Multi-select accepts comma-separated numbers, a blank line for defaults, or `none` to clear the selection.
+
+`Command` reads stdin and writes stdout by default. To send questions to stderr while leaving stdout for your application’s data, configure its output stream.
+
+```php
+use MaplePHP\Http\Stream;
+
+$cli = new Command(stream: new Stream(STDERR));
+```
+
+The constructor also accepts a separate PSR-7 stream as `input`, so tests can supply answers and capture output. Pass your command to `new Prompt($cli)` to use those streams throughout a workflow.
+
+`ask()` preserves surrounding whitespace and returns `''` for a blank line. `mask()` reads hidden input, using Unix terminal controls or PowerShell on a native Windows console.
+
+Direct questions throw `InputExhaustedException` at the end of input. Raw menus and masked reads report a handled interrupt as `InputInterruptedException`. Both extend `MaplePHP\Prompts\Exceptions\PromptException`. Catch that exception at your script’s entry point to choose your message and exit status. Workflows return `false` for either outcome.
+
+## Command reference
+
+| Method | Result or purpose |
+| --- | --- |
+| `ask($message)`, `readline($message)` | Read a string, preserving whitespace. |
+| `askValidated($message, $validator, $error = 'Please try again.')` | Retry until a rule map or callback accepts the answer. |
+| `mask($message)` | Read hidden input. |
+| `list($message)` | Return trimmed, comma-separated strings. |
+| `select($message, $items)` | Return one original choice key. |
+| `selectWithSearch($message, $items)` | Search labels and return one original key. Labels must be nonempty printable single-line UTF-8 strings. |
+| `multiSelect($message, $items, $defaults = [])` | Return unique selected keys in definition order. |
+| `inputSelect($message, $choices)` | Always use numbered input. |
+| `toggle($message)`, `inputToggle($message)` | Return `1` or `0`. `inputToggle()` always reads `yes` or `no`. |
+| `confirm($message)` | Read `yes` or `no` and return a boolean. |
+| `line($message = '', $break = true)` | Print text or a blank line. Pass `false` to omit the newline. |
+| `title()`, `status()`, `success()`, `warning()`, `error()` | Print a heading, status, success, warning, or error. `error()` returns `false`; the others return `void`. |
+| `progressBar($total, $width = 40)` | Create a bar controlled by `advance()` and `finish()`. |
+| `progress($expectedRows, $maxLength = 100, $sleep = null)` | Play a fixed-length progress animation. |
+| `withStream($stream)` | Return a copy with different output and the same input. |
+| `getStream()`, `getInput()`, `getAnsi()` | Access output, input, and styling. |
+| `hasTerminalInput()`, `hasCursorOutput()`, `supportsNavigation()` | Check terminal capabilities. |
+| `getStty()` | Access low-level Unix terminal controls. |
+
+Existing `message()`, `approve()`, and `statusMsg()` calls remain available. `message($text)` prints and returns `false`; `message($text, true)` asks a question. `approve()` and `statusMsg()` return `false`; their newer counterparts are `success()` and `status()`.
+
+## Try the examples
+
+From a checkout with dependencies installed, run `php examples/command.php` for a report export, or `php examples/example.php` for an installer with hidden input, validation, and nested questions.
+
+## License
+
+Apache License 2.0.

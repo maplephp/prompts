@@ -27,16 +27,29 @@
       "homepage": "https://wazabii.se"
     }
   ],
+  "scripts": {
+    "test": "php vendor/bin/unitary"
+  },
   "require": {
     "php": ">=8.2",
     "maplephp/dto": "^3.1",
     "maplephp/http": "^2.0",
     "maplephp/validate": "^2.0"
   },
+  "require-dev": {
+    "maplephp/unitary": "^3.0"
+  },
   "autoload": {
     "psr-4": {
       "MaplePHP\\Prompts\\": "src"
     }
   },
-  "minimum-stability": "dev"
+  "extra": {
+    "branch-alias": {
+      "dev-main": "1.2.x-dev",
+      "dev-develop": "1.2.x-dev"
+    }
+  },
+  "minimum-stability": "dev",
+  "prefer-stable": true
 }
