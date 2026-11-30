@@ -213,6 +213,25 @@ class Command
     }
 
     /**
+     * Ask until a checked rule map or a trusted callable accepts the input.
+     * A callable receives the answer as a string and returns true to accept or false to retry.
+     *
+     * @throws InvalidArgumentException For an invalid rule map or a callable returning a non-boolean.
+     * @throws InputExhaustedException If input ends before an answer is accepted.
+     */
+    public function askValidated(string $message, array|callable $validator, string $error = 'Please try again.'): string
+    {
+        $validate = InputValidator::prepare($validator);
+        while (true) {
+            $answer = $this->ask($message);
+            if ($validate($answer)) {
+                return $answer;
+            }
+            $this->error($error);
+        }
+    }
+
+    /**
      * Write a line of output.
      */
     public function line(string $message = '', bool $break = true): void

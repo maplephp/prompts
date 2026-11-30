@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use MaplePHP\Http\Stream;
 use MaplePHP\Prompts\Command;
+use MaplePHP\Prompts\Exceptions\InputExhaustedException;
 use MaplePHP\Prompts\Prompt;
 use MaplePHP\Unitary\TestCase;
 
@@ -204,4 +205,90 @@ group('Stored definitions snapshot references and leave the trusted queue intact
     $case->expect(fn () => $prompt->runDefinition($steps))->isThrowable(LogicException::class)->validate();
     $case->expect((string)$output === 'First: ')->isTrue()->validate();
     $case->expect($prompt->prompt() === ['queued' => 'queued'])->isTrue()->validate();
+});
+
+group('Direct validation accepts checked composite rules and returns the original answer', static function (TestCase $case) {
+    [$prompt, , $output] = promptDefinitionSession("invalid\n0\n30/11/2026 17:30\n\n");
+    $command = $prompt->getCommand();
+    $rules = ['oneOf' => [['dateTime' => ['d/m/Y H:i'], 'allOf' => [['int' => [], 'isFalsy' => []]]]]];
+
+    $case->expect($command->askValidated(message: 'Value', validator: $rules, error: 'Use zero or a date') === '0')
+        ->isTrue()->validate();
+    $case->expect($command->askValidated('Date', $rules) === '30/11/2026 17:30')->isTrue()->validate();
+    $case->expect($command->askValidated('Blank', []) === '')->isTrue()->validate();
+    $case->expect((string)$output)->isEqualTo("Value: Use zero or a date\nValue: Date: Blank: ")->validate();
+});
+
+group('Direct validation preflights every rule and argument before input or output', static function (TestCase $case) {
+    [$prompt, $input, $output] = promptDefinitionSession("unused\n");
+    $command = $prompt->getCommand();
+    $invalidRules = [
+        ['getValue' => []],
+        ['length' => ['min' => 1]],
+        ['oneOf' => [['required' => [], 'allOf' => [['date' => [3]]]]]],
+        ['allOf' => [['strlen', 'trim']]],
+    ];
+    foreach ($invalidRules as $index => $rules) {
+        $case->expect(fn () => $command->askValidated('Unused', $rules))
+            ->isThrowable(InvalidArgumentException::class)->validate("invalid rule map $index");
+        $case->expect((string)$output === '' && $input->tell() === 0)->isTrue()->validate("no I/O for $index");
+    }
+});
+
+group('Direct validation uses command hooks and keeps callable array input unchanged', static function (TestCase $case) {
+    $input = new Stream('php://memory');
+    $input->write("bad\n  padded\0answer \t\r\n0\n");
+    $input->rewind();
+    $output = new Stream('php://memory');
+    $command = new class (stream: $output, input: $input) extends Command {
+        public string $expected = '';
+
+        public function ask(string $message): string
+        {
+            $this->expected = 'changed during the prompt';
+            return parent::ask("Ask $message");
+        }
+
+        public function error(string $message, bool $break = true): string|false
+        {
+            $this->line("Error $message", $break);
+            return false;
+        }
+    };
+    $validator = new class () {
+        public array $seen = [];
+
+        public function accept(string &$answer): bool
+        {
+            $this->seen[] = $answer;
+            $valid = $answer === "  padded\0answer \t";
+            $answer = 'overwritten';
+            return $valid;
+        }
+    };
+    $case->expect($command->askValidated('Value', [$validator, 'accept']) === "  padded\0answer \t")
+        ->isTrue()->validate();
+    $case->expect($validator->seen === ['bad', "  padded\0answer \t"])->isTrue()->validate();
+    $command->expected = '0';
+    $case->expect($command->askValidated('Snapshot', ['equal' => [&$command->expected]]) === '0')
+        ->isTrue()->validate();
+    $case->expect((string)$output)->isEqualTo("Ask Value: Error Please try again.\nAsk Value: Ask Snapshot: ")
+        ->validate();
+});
+
+group('Direct validation retries iteratively and propagates EOF and validator exceptions', static function (TestCase $case) {
+    [$prompt, , $output] = promptDefinitionSession("0\n0\n0\n" . str_repeat("no\n", 10000));
+    $command = $prompt->getCommand();
+
+    $case->expect(fn () => $command->askValidated('Return type', 'strlen'))
+        ->isThrowable(InvalidArgumentException::class)->validate();
+    $case->expect(fn () => $command->askValidated('Parameter type', static fn (int $value): bool => $value === 0))
+        ->isThrowable(TypeError::class)->validate();
+    $case->expect(fn () => $command->askValidated('Callback', static fn () => throw new LogicException('Failed')))
+        ->isThrowable(LogicException::class)->validate();
+    $case->expect((string)$output)->isEqualTo('Return type: Parameter type: Callback: ')->validate();
+    $case->expect(fn () => $command->askValidated('Retry', static fn (string $value): bool => $value === 'yes'))
+        ->isThrowable(InputExhaustedException::class)->validate();
+    $case->expect(substr_count((string)$output, "Retry: Please try again.\n") === 10000)->isTrue()->validate();
+    $case->expect(str_ends_with((string)$output, 'Retry: '))->isTrue()->validate();
 });

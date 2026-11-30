@@ -148,7 +148,7 @@ final class PromptDefinition
     }
 
     /** @return array<string, list<mixed>> */
-    private static function checkRules(mixed $rules, string $path, int $depth): array
+    public static function checkRules(mixed $rules, string $path, int $depth): array
     {
         self::checkDepth($depth, $path);
         if (!is_array($rules)) {
@@ -216,7 +216,7 @@ final class PromptDefinition
         }
     }
 
-    public static function validateInput(array $rules, mixed $input, ?string &$error): bool
+    public static function validateInput(array $rules, mixed $input, ?string &$error = null): bool
     {
         /** @var array<string, list<mixed>> $rules Checked rule names and arguments from checkRules(). */
         foreach (is_array($input) ? $input : [$input] as $value) {
