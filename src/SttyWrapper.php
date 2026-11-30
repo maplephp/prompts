@@ -2,6 +2,8 @@
 
 namespace MaplePHP\Prompts;
 
+use MaplePHP\Prompts\Exceptions\PromptException;
+
 /**
  * Class SttyWrapper
  * @package MaplePHP\Prompts
@@ -132,5 +134,34 @@ class SttyWrapper
             return ($returnStatus === 0);
         }
         return false;
+    }
+
+    /**
+     * Apply settings to standard input for the duration of a terminal operation.
+     *
+     * @throws PromptException
+     */
+    public function withTerminalMode(callable $callback, string ...$settings): mixed
+    {
+        $previous = $this->runStty('-g');
+        try {
+            $this->runStty(...$settings);
+            return $callback();
+        } finally {
+            $this->runStty($previous);
+        }
+    }
+
+    private function runStty(string ...$settings): string
+    {
+        if (!function_exists('exec') || !$this->isUnix()) {
+            throw new PromptException('Could not configure the terminal with stty.');
+        }
+        $arguments = implode(' ', array_map('escapeshellarg', $settings));
+        $state = exec("stty $arguments 2>/dev/null", $output, $status);
+        if ($status !== 0 || $state === false) {
+            throw new PromptException('Could not configure the terminal with stty.');
+        }
+        return $state;
     }
 }

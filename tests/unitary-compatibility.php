@@ -30,14 +30,6 @@ final class PromptsCompatibilityCommand extends Command
     }
 }
 
-function promptsCompatibilityPrompt(PromptsCompatibilityCommand $command): Prompt
-{
-    $prompt = new Prompt();
-    // Supply finite input through the command used by the legacy constructor.
-    (new ReflectionProperty(Prompt::class, 'command'))->setValue($prompt, $command);
-    return $prompt;
-}
-
 group('Composer loads Prompts from the checkout under test', static function (TestCase $case) {
     $root = dirname(__DIR__);
     $case->expect(realpath(InstalledVersions::getInstallPath('maplephp/prompts')) === $root)
@@ -147,7 +139,7 @@ group('Blocks preserves the legacy section, row and example layout', static func
 
 group('Prompt renders its legacy header before processing rows', static function (TestCase $case) {
     $output = new Stream('php://memory');
-    $prompt = promptsCompatibilityPrompt(new PromptsCompatibilityCommand($output));
+    $prompt = new Prompt(new PromptsCompatibilityCommand($output));
     $case->expect($prompt->setTitle(title: 'Title')->setDescription(description: 'Details') === $prompt)
         ->isTrue()->validate();
     $case->expect($prompt->prompt())->isEqualTo([])->validate();
@@ -158,7 +150,7 @@ group('Prompt renders its legacy header before processing rows', static function
 group('Prompt consumes completed rows and retains an aborted row for the next run', static function (TestCase $case) {
     $output = new Stream('php://memory');
     $command = new PromptsCompatibilityCommand($output, '0', 'no', 'yes', '');
-    $prompt = promptsCompatibilityPrompt($command);
+    $prompt = new Prompt($command);
     $previous = [];
     $case->expect($prompt->disableHeaderInfo(disable: true)->set(data: [
         'notice' => ['type' => 'message', 'message' => 'Notice'],
@@ -187,7 +179,7 @@ group('Prompt consumes completed rows and retains an aborted row for the next ru
 
 group('Prompt keeps callable validation polarity and built-in rule names', static function (TestCase $case) {
     $output = new Stream('php://memory');
-    $prompt = promptsCompatibilityPrompt(new PromptsCompatibilityCommand($output, 'rejected', 'accepted', 'x', 'long'));
+    $prompt = new Prompt(new PromptsCompatibilityCommand($output, 'rejected', 'accepted', 'x', 'long'));
     $errors = [];
     $report = static function (?string $reason, mixed $value, array $row) use (&$errors): string {
         $errors[] = [$reason, $value, $row['message']];

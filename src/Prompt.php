@@ -5,6 +5,8 @@ namespace MaplePHP\Prompts;
 use ErrorException;
 use Exception;
 use InvalidArgumentException;
+use MaplePHP\Prompts\Exceptions\InputExhaustedException;
+use MaplePHP\Prompts\Exceptions\InputInterruptedException;
 use MaplePHP\Prompts\Exceptions\PromptException;
 use MaplePHP\Validate\Validator;
 
@@ -19,9 +21,9 @@ class Prompt
     private mixed $prevVal = null;
     private bool $disableHeaderInfo = false;
 
-    public function __construct()
+    public function __construct(?Command $command = null)
     {
-        $this->command = new Command();
+        $this->command = $command ?? new Command();
     }
 
     /**
@@ -115,7 +117,7 @@ class Prompt
         $rowType = $row['type'] ?? "text";
         $confirm = $row['confirm'] ?? false;
 
-        if (isset($default) && is_string($default) && strlen($default)) {
+        if (is_string($default) && $default !== "" && !in_array($rowType, ["invisible", "mask", "password"], true)) {
             $message .= " ($default)";
         }
 
@@ -164,10 +166,13 @@ class Prompt
                 if (!is_array($items)) {
                     throw new InvalidArgumentException("The items must return a a valid array");
                 }
-                $inst = new self();
+                $inst = new self($this->command);
                 $inst->disableHeaderInfo(true);
                 $inst->data = $items;
-                $input = $inst->prompt();
+                $input = $inst->run();
+                if ($input === false) {
+                    return false;
+                }
                 break;
         }
 
@@ -205,9 +210,18 @@ class Prompt
      *
      * @return array|false
      * @throws ErrorException
-     * @throws PromptException|\MaplePHP\Prompts\PromptException
+     * @throws PromptException
      */
     public function prompt(): array|false
+    {
+        try {
+            return $this->run();
+        } catch (InputExhaustedException | InputInterruptedException) {
+            return false;
+        }
+    }
+
+    private function run(): array|false
     {
         $result = [];
         $this->index = 0;

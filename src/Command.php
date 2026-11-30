@@ -5,6 +5,9 @@ namespace MaplePHP\Prompts;
 use Exception;
 use InvalidArgumentException;
 use MaplePHP\Http\Stream;
+use MaplePHP\Prompts\Exceptions\InputExhaustedException;
+use MaplePHP\Prompts\Exceptions\InputInterruptedException;
+use MaplePHP\Prompts\Exceptions\PromptException;
 use MaplePHP\Prompts\Themes\Ansi;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
@@ -16,15 +19,17 @@ use Psr\Http\Message\StreamInterface;
 class Command
 {
     private StreamInterface $stream;
+    private ?StreamInterface $input;
     private SttyWrapper $stty;
     private Ansi $ansi;
 
-    public function __construct(StreamInterface|ResponseInterface|null $stream = null)
-    {
-        // This is the stream we want to use, 9/10 times
-
+    public function __construct(
+        StreamInterface|ResponseInterface|null $stream = null,
+        ?StreamInterface $input = null
+    ) {
         $stream = ($stream instanceof ResponseInterface) ? $stream->getBody() : $stream;
-        $this->stream = $stream === null ? new Stream(Stream::STDOUT) : $stream;
+        $this->stream = $stream ?? new Stream(Stream::STDOUT);
+        $this->input = $input;
 
         $this->stty = new SttyWrapper();
         $this->ansi = new Ansi();
@@ -54,6 +59,25 @@ class Command
     }
 
     /**
+     * Get the input stream independently of the output stream.
+     */
+    public function getInput(): StreamInterface
+    {
+        return $this->input ??= (defined('STDIN') ? new Stream(STDIN) : new Stream(Stream::STDIN, 'rb'));
+    }
+
+    /**
+     * Whether the input uses the process's terminal on standard input.
+     */
+    public function hasTerminalInput(): bool
+    {
+        return defined('STDIN') &&
+            ($this->input === null || ($this->input instanceof Stream &&
+                ($this->input->getResource() === STDIN || $this->input->getStream() === Stream::STDIN))) &&
+            $this->standardInputIsTerminal();
+    }
+
+    /**
      * Get SttyWrapper
      *
      * @return SttyWrapper
@@ -78,15 +102,41 @@ class Command
      *
      * @param string $message
      * @return string
+     * @throws InputExhaustedException
      */
     public function readline(string $message): string
     {
-        if (function_exists("readline")) {
-            return readline("$message: ");
+        if (function_exists('readline') && defined('STDIN') && is_resource(STDIN) &&
+            !stream_get_meta_data(STDIN)['unread_bytes'] && $this->hasTerminalInput() &&
+            defined('STDOUT') && stream_isatty(STDOUT) &&
+            $this->stream instanceof Stream &&
+            ($this->stream->getResource() === STDOUT || $this->stream->getStream() === Stream::STDOUT) &&
+            ($this->input === null || !$this->input->getMetadata('unread_bytes'))) {
+            $line = readline("$message: ");
+            if ($line === false) {
+                throw new InputExhaustedException();
+            }
+            return $line;
         }
 
-        $this->stream->write("$message: ");
-        return (string)$this->stream->getLine();
+        $this->write("$message: ", false);
+        return $this->readInputLine();
+    }
+
+    /**
+     * Ask for a line of input.
+     */
+    public function ask(string $message): string
+    {
+        return $this->readline($message);
+    }
+
+    /**
+     * Write a line of output.
+     */
+    public function line(string $message = '', bool $break = true): void
+    {
+        $this->write($message, $break);
     }
 
     /**
@@ -99,9 +149,9 @@ class Command
     public function message(string $message, bool $getLine = false): string|false
     {
         if ($getLine) {
-            return $this->readline($message);
+            return $this->ask($message);
         }
-        $this->write($message);
+        $this->line($message);
         return false;
     }
 
@@ -123,6 +173,7 @@ class Command
      * @param string $message
      * @param bool $break Add new line
      * @return string|false
+     * @deprecated Use success() to display a success message.
      */
     public function approve(string $message, bool $break = true): string|false
     {
@@ -131,16 +182,41 @@ class Command
     }
 
     /**
+     * Display a success message.
+     */
+    public function success(string $message, bool $break = true): void
+    {
+        $this->approve($message, $break);
+    }
+
+    /**
      * Display a status message
      *
      * @param string $message
      * @param bool $break Add new line
      * @return string|false
+     * @deprecated Use status() to display a status message.
      */
     public function statusMsg(string $message, bool $break = true): string|false
     {
         $this->write($this->getAnsi()->blue($message), $break);
         return false;
+    }
+
+    /**
+     * Display a status message.
+     */
+    public function status(string $message, bool $break = true): void
+    {
+        $this->statusMsg($message, $break);
+    }
+
+    /**
+     * Display a warning message.
+     */
+    public function warning(string $message, bool $break = true): void
+    {
+        $this->write($this->getAnsi()->yellow($message), $break);
     }
 
     /**
@@ -203,20 +279,20 @@ class Command
             throw new InvalidArgumentException("You cannot input an empty array!", 1);
         }
 
-        $int = 1;
+        $keys = array_keys($choices);
         $length = count($choices);
-        $this->message(sprintf($this->getAnsi()->bold($message . " (%d-%d)"), $int, $length));
-        foreach ($choices as $value) {
-            $this->message($this->getAnsi()->style(["blue", "bold"], "$int:") . " $value");
-            $int++;
+        while (true) {
+            $int = 1;
+            $this->message($this->getAnsi()->bold($message . " (1-$length)"));
+            foreach ($choices as $value) {
+                $this->message($this->getAnsi()->style(["blue", "bold"], "$int:") . " $value");
+                $int++;
+            }
+            $line = (int)$this->message("Input your answer", true);
+            if ($line > 0 && $line <= $length) {
+                return $keys[$line - 1];
+            }
         }
-        $line = (int)$this->message("Input your answer", true);
-        if ($line > 0 && $line <= $length) {
-            $index = $line - 1;
-            $values = array_keys($choices);
-            return $values[$index] ?? $index;
-        }
-        return $this->inputSelect($message, $choices);
     }
 
     /**
@@ -249,38 +325,40 @@ class Command
      */
     public function inputToggle(string $message): int|string
     {
-        $this->message($this->getAnsi()->bold($message));
-        $line = strtolower((string)$this->message("Type 'yes' or 'no'", true));
-
-        if ($line === "yes" || $line === "no") {
-            return (int)($line === "yes");
-        }
-        return $this->toggle($message);
+        do {
+            $this->message($this->getAnsi()->bold($message));
+            $line = strtolower((string)$this->message("Type 'yes' or 'no'", true));
+        } while ($line !== "yes" && $line !== "no");
+        return (int)($line === "yes");
     }
 
     /**
-     * Get a masked input if supported, otherwise get unmasked input
+     * Read a line without echoing terminal input.
      *
      * @param string $message
      * @return string
      */
     public function mask(string $message): string
     {
-        if (function_exists("system")) {
-            //ob_start();
-            $this->stream->write("$message (masked input): ");
-            if (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') {
-                // Not yet tested. But should work if my research is right
-                $input = rtrim((string)exec("powershell -Command \$input = Read-Host -AsSecureString; [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR(\$input))"));
-            } else {
-                $input = rtrim((string)exec((string)$this->stty->maskInput()));
+        if (!$this->hasTerminalInput()) {
+            if ($this->isUnverifiedTerminalInput()) {
+                throw new PromptException('Masked input requires the terminal on standard input.');
             }
-            $this->stream->write("\n");
-            //ob_get_clean();
-            return $input;
+            return $this->readMaskedLine($message);
         }
-        $this->message("Warning: The input will not be masked. The PHP function \"system\" is disabled.");
-        return (string)$this->message($message, true);
+        if (PHP_OS_FAMILY === 'Windows') {
+            return (new WindowsPasswordReader())->read(
+                fn () => $this->write("$message (masked input): ", false),
+                fn () => $this->write('')
+            );
+        }
+
+        // Read Ctrl+C as a byte so that PHP builds without pcntl restore the terminal.
+        return $this->getStty()->withTerminalMode(
+            fn (): string => $this->readMaskedLine($message, terminal: true),
+            '-echo', '-echonl', '-icanon', '-isig', '-iexten', '-ixon',
+            '-igncr', '-inlcr', 'icrnl', 'min', '1', 'time', '0'
+        );
     }
 
     /**
@@ -291,15 +369,11 @@ class Command
      */
     public function confirm(string $message): bool
     {
-        $this->message($this->getAnsi()->style(["yellow", "bold"], $message));
-        $line = trim(strtolower((string)$this->message("Type 'yes' to continue and 'no' to abort'", true)));
-
-        if ($line === "yes") {
-            return true;
-        } elseif ($line === "no") {
-            return false;
-        }
-        return $this->confirm($message);
+        do {
+            $this->message($this->getAnsi()->style(["yellow", "bold"], $message));
+            $line = trim(strtolower((string)$this->message("Type 'yes' to continue and 'no' to abort'", true)));
+        } while ($line !== "yes" && $line !== "no");
+        return $line === "yes";
     }
 
     /**
@@ -328,6 +402,107 @@ class Command
             $i += $inc;
         }
         $this->stream->write("\n");
+    }
+
+    private function standardInputIsTerminal(): bool
+    {
+        if (!defined('STDIN') || !is_resource(STDIN)) {
+            return false;
+        }
+        if (!stream_get_meta_data(STDIN)['unread_bytes']) {
+            return stream_isatty(STDIN);
+        }
+
+        // Older PHP versions can disturb buffered input when casting a stream for stream_isatty().
+        $probe = new Stream(Stream::STDIN, 'rb');
+        try {
+            return stream_isatty($probe->getResource());
+        } finally {
+            $probe->close();
+        }
+    }
+
+    private function isUnverifiedTerminalInput(): bool
+    {
+        if ($this->input === null) {
+            return false;
+        }
+        $uri = $this->input->getMetadata('uri');
+        if ($uri === Stream::STDIN || $uri === 'php://fd/0') {
+            return $this->standardInputIsTerminal();
+        }
+        if ($this->input instanceof Stream) {
+            $resource = $this->input->getResource();
+            if (!is_resource($resource)) {
+                return false;
+            }
+            if ($this->input->getMetadata('unread_bytes')) {
+                // Avoid casting an input with pending bytes. TTYs are character devices.
+                $stat = fstat($resource);
+                return $stat === false || ($stat['mode'] & 0170000) === 0020000;
+            }
+            return stream_isatty($resource);
+        }
+        return is_string($uri) && preg_match('~^(?:/dev/(?:tty[^/]*|pts/[0-9]+)|CONIN\$)$~iD', $uri) === 1;
+    }
+
+    private function readInputLine(bool $maskedTerminal = false): string
+    {
+        $input = $this->getInput();
+        $line = '';
+        while (true) {
+            // A PSR stream can be non-seekable. Stop at the line break without consuming the next answer.
+            $byte = $input->read(1);
+            if ($byte === '') {
+                if (!$input->eof()) {
+                    throw new PromptException('The input stream did not return any data.');
+                }
+                break;
+            }
+            if ($byte === "\n") {
+                return str_ends_with($line, "\r") ? substr($line, 0, -1) : $line;
+            }
+            if ($maskedTerminal) {
+                switch ($byte) {
+                    case "\x03":
+                        throw new InputInterruptedException();
+                    case "\x04":
+                        break 2;
+                    case "\x08":
+                    case "\x7f":
+                        $line = $this->eraseLastCharacter($line);
+                        continue 2;
+                    case "\x15":
+                        $line = '';
+                        continue 2;
+                }
+            }
+            $line .= $byte;
+        }
+        if ($line === '') {
+            throw new InputExhaustedException();
+        }
+        return $line;
+    }
+
+    private function eraseLastCharacter(string $line): string
+    {
+        $index = strlen($line) - 1;
+        // Include the leading byte when erasing a UTF-8 character.
+        while ($index > 0 && (ord($line[$index]) & 0xc0) === 0x80) {
+            $index--;
+        }
+        return substr($line, 0, max(0, $index));
+    }
+
+    private function readMaskedLine(string $message, bool $terminal = false): string
+    {
+        $this->write("$message (masked input): ", false);
+        try {
+            return $this->readInputLine($terminal);
+        } finally {
+            $this->write('');
+        }
     }
 
     /**
