@@ -89,7 +89,7 @@ final class PromptDefinition
                     default => throw new InvalidArgumentException("Unknown definition field \"$key\" at $location."),
                 };
             }
-            if (in_array($type, ['select', 'multiselect', 'continue'], true) && !array_key_exists('items', $data)) {
+            if (in_array($type, ['select', 'search', 'multiselect', 'continue'], true) && !array_key_exists('items', $data)) {
                 throw new InvalidArgumentException("The $type prompt at $location requires items.");
             }
             $checked[$name] = $data;
@@ -132,6 +132,9 @@ final class PromptDefinition
         }
         if ($type === 'continue') {
             return self::check($items, $types, $path, $depth + 1);
+        }
+        if ($type === 'search') {
+            return SearchSelection::checkItems($items, $path);
         }
         if (!in_array($type, ['select', 'multiselect'], true) || $items === []) {
             throw new InvalidArgumentException("The items at $path require a selection prompt and at least one choice.");

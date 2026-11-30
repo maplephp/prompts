@@ -138,6 +138,23 @@ class SttyWrapper
     }
 
     /**
+     * @internal
+     * @return array{int, int} Terminal rows and columns.
+     */
+    public function terminalSize(): array
+    {
+        try {
+            $size = $this->runStty('size');
+        } catch (PromptException) {
+            return [24, 80];
+        }
+        if (preg_match('/\A([0-9]+)\s+([0-9]+)\z/', $size, $parts) !== 1) {
+            return [24, 80];
+        }
+        return [(int)$parts[1] ?: 24, (int)$parts[2] ?: 80];
+    }
+
+    /**
      * Apply settings to standard input for the duration of a terminal operation.
      *
      * @template T

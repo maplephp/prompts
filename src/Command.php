@@ -368,6 +368,38 @@ class Command
     }
 
     /**
+     * Filter choices by a case-insensitive substring and return the original choice key.
+     *
+     * Type to filter on a terminal. Other streams read a filter line, then a choice number.
+     *
+     * @param array<int|string, string> $items Printable single-line UTF-8 labels.
+     * @throws InvalidArgumentException If the choices are empty or a label is invalid.
+     */
+    public function selectWithSearch(string $message, array $items): int|string
+    {
+        $items = SearchSelection::checkItems($items);
+        if ($this->supportsNavigation()) {
+            [$rows, $columns] = $this->getStty()->terminalSize();
+            if ($rows >= 3 && $columns >= 6) {
+                return (new Navigation($this))->navigateSearch(
+                    $message,
+                    $items,
+                    $rows,
+                    $columns,
+                    fn (int $index, array $labels) => $this->showMenu($index, $labels)
+                );
+            }
+        }
+        while (true) {
+            $matches = SearchSelection::filter($items, $this->ask("$message (filter, or leave blank for all)"));
+            if ($matches !== []) {
+                return $this->inputSelect($message, $matches);
+            }
+            $this->line('No matches.');
+        }
+    }
+
+    /**
      * Select zero or more items. The original keys are returned in declaration order.
      *
      * On a terminal, use Up/Down to move, Space to toggle and Enter to accept.

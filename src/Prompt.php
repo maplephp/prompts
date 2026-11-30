@@ -13,7 +13,7 @@ use MaplePHP\Validate\Validator;
 class Prompt
 {
     private const TYPES = [
-        'message', 'text', 'invisible', 'mask', 'password', 'list', 'select', 'multiselect', 'toggle', 'confirm',
+        'message', 'text', 'invisible', 'mask', 'password', 'list', 'select', 'search', 'multiselect', 'toggle', 'confirm',
         'continue',
     ];
 
@@ -167,7 +167,8 @@ class Prompt
             if ($input === false && ($rowType === 'continue' || $rowType === 'confirm')) {
                 return false;
             }
-            if ($this->isEmpty($input)) {
+            // Search always returns a choice key, which can itself be an empty string.
+            if ($rowType !== 'search' && $this->isEmpty($input)) {
                 $input = $default;
             }
 
@@ -198,7 +199,7 @@ class Prompt
 
     private function readRow(string $type, string $message, mixed $items, mixed $defaults, bool $stored): mixed
     {
-        if (in_array($type, ['select', 'multiselect', 'continue'], true) && !is_array($items)) {
+        if (in_array($type, ['select', 'search', 'multiselect', 'continue'], true) && !is_array($items)) {
             throw new InvalidArgumentException("The items for a $type prompt must be an array.");
         }
         if ($type === 'multiselect' && !is_array($defaults)) {
@@ -210,6 +211,7 @@ class Prompt
             'invisible', 'mask', 'password' => $this->command->mask($message),
             'list' => $this->command->list($message),
             'select' => $this->command->select($message, $items),
+            'search' => $this->command->selectWithSearch($message, $items),
             'multiselect' => $this->command->multiSelect($message, $items, $defaults),
             'toggle' => $this->command->toggle($message),
             'continue' => $this->runNested($items, $stored),

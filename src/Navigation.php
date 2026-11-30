@@ -4,8 +4,6 @@ namespace MaplePHP\Prompts;
 
 use Exception;
 use InvalidArgumentException;
-use MaplePHP\Prompts\Exceptions\InputExhaustedException;
-use MaplePHP\Prompts\Exceptions\InputInterruptedException;
 use MaplePHP\Prompts\Exceptions\PromptException;
 
 /**
@@ -19,8 +17,10 @@ class Navigation
 
     private const ARROW_UP = ["\033[A", "\033OA"];
     private const ARROW_DOWN = ["\033[B", "\033OB"];
+    private const SEARCH_ROWS = 8;
 
     private Command $command;
+    private NavigationInput $input;
     private int $index = 0;
     /** @var list<mixed> */
     private array $items = [];
@@ -37,6 +37,7 @@ class Navigation
     public function __construct(Command $command)
     {
         $this->command = $command;
+        $this->input = new NavigationInput($command);
         $this->setAcceptKey($this->command->getAnsi()->keyEnter());
     }
 
@@ -107,7 +108,7 @@ class Navigation
             return;
         }
 
-        $this->withNavigationMode(function () use ($message, $call): void {
+        $this->input->withMode(function () use ($message, $call): void {
             $render = function () use ($call): void {
                 $call($this->index, $this->items);
                 $this->streamHelperText();
@@ -116,6 +117,73 @@ class Navigation
             $render();
             $this->input($render);
         });
+    }
+
+    /**
+     * @internal Use Command::selectWithSearch() to select a filtered item.
+     * @param non-empty-array<int|string, string> $items
+     * @param callable(int, list<string>): void $renderMenu
+     */
+    public function navigateSearch(
+        string $message,
+        array $items,
+        int $rows,
+        int $columns,
+        callable $renderMenu
+    ): int|string {
+        $window = min(self::SEARCH_ROWS, $rows - 2);
+        $width = $columns - 1;
+        return $this->input->withMode(function () use ($message, $items, $renderMenu, $window, $width): int|string {
+            $this->command->title($message);
+            $this->command->line('Type to filter. Use arrows to move and Enter to select.');
+            $query = '';
+            $matches = $items;
+            $index = $offset = $height = 0;
+            while (true) {
+                $this->clearLines($height);
+                $this->command->line(SearchSelection::displayQuery($query, $width));
+                $labels = array_values(array_slice($matches, $offset, $window));
+                if ($labels === []) {
+                    $this->command->line(SearchSelection::clip('No matches.', $width));
+                } else {
+                    $renderMenu($index - $offset, array_map(
+                        static fn (string $label): string => SearchSelection::clip($label, $width - 5),
+                        $labels
+                    ));
+                }
+                $height = 1 + max(1, count($labels));
+
+                do {
+                    $key = $this->input->readSearchKey();
+                    // A terminal or a paste can deliver CRLF in separate reads.
+                    if ($key === "\r" && $this->command->inputIsReady(50000)) {
+                        $this->command->finishInputEnter();
+                    }
+                    if (($key === "\r" || $key === "\n") && $matches !== []) {
+                        return array_keys($matches)[$index];
+                    }
+                    $next = match (true) {
+                        in_array($key, self::ARROW_UP, true) => max(0, $index - 1),
+                        in_array($key, self::ARROW_DOWN, true) => max(0, min(count($matches) - 1, $index + 1)),
+                        default => $index,
+                    };
+                    $filter = match (true) {
+                        $key === "\x08" || $key === "\x7f" => preg_replace('/.\z/u', '', $query) ?? $query,
+                        $key !== '' && ord($key[0]) >= 0x20 => $query . $key,
+                        default => $query,
+                    };
+                } while ($next === $index && $filter === $query);
+
+                if ($filter !== $query) {
+                    $query = $filter;
+                    $matches = SearchSelection::filter($items, $query);
+                    $index = $offset = 0;
+                } else {
+                    $index = $next;
+                    $offset = min($index, max($offset, $index - $window + 1));
+                }
+            }
+        }, '-istrip');
     }
 
     /**
@@ -191,22 +259,13 @@ class Navigation
         $this->values = array_keys($items);
     }
 
-    private function withNavigationMode(callable $call): void
-    {
-        // Read Ctrl+C as a byte so an interrupt follows the same restoration path as EOF.
-        $this->command->getStty()->withTerminalMode(
-            $call, '-echo', '-echonl', '-icanon', '-isig', '-iexten', '-ixon',
-            '-igncr', '-inlcr', '-icrnl', 'min', '1', 'time', '0'
-        );
-    }
-
     /**
      * @param array<int, true> $selected
      * @return array<int, true>
      */
     private function selectMultipleInTerminal(string $message, array $selected): array
     {
-        $this->withNavigationMode(function () use ($message, &$selected): void {
+        $this->input->withMode(function () use ($message, &$selected): void {
             $this->command->title($message);
             $this->setHelperText('Use arrow keys to navigate, Space to toggle and (%s) to accept.');
             $render = function (int $index) use (&$selected): void {
@@ -294,7 +353,7 @@ class Navigation
     /** @param list<string> $knownKeys */
     private function readKey(array $knownKeys): string
     {
-        $key = $this->readByte();
+        $key = $this->input->readByte();
         // Assemble escape sequences even when the terminal delivers one byte at a time.
         while (true) {
             $key = $key[0] === "\033" ? $key : strtolower($key);
@@ -304,26 +363,13 @@ class Navigation
                     if (in_array($key, $knownKeys, true) && !$this->command->inputIsReady(50000)) {
                         return $key;
                     }
-                    $byte = $this->readByte();
+                    $byte = $this->input->readByte();
                     $key = in_array($byte, ["\033", "\r", "\n"], true) ? $byte : $key . $byte;
                     continue 2;
                 }
             }
             return $key;
         }
-    }
-
-    private function readByte(): string
-    {
-        $input = $this->command->getInput();
-        $byte = $this->command->readInputByte();
-        return match ($byte) {
-            "\x03" => throw new InputInterruptedException(),
-            "\x04" => throw new InputExhaustedException(),
-            '' => throw ($input->eof() ? new InputExhaustedException() :
-                new PromptException('The input stream did not return any data.')),
-            default => $byte
-        };
     }
 
     /**
