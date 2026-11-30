@@ -43,6 +43,45 @@ group('Composer loads Prompts from the checkout under test', static function (Te
     }
 });
 
+group('A piped Command session validates input, selects keyed work and reports completion', static function (TestCase $case) {
+    $code = <<<'PHP'
+        require 'vendor/autoload.php';
+        putenv('TERM=dumb');
+        $command = new \MaplePHP\Prompts\Command();
+        $name = $command->askValidated('Report name', ['length' => [3, 10]], 'Use 3 to 10 characters.');
+        $preset = $command->selectWithSearch('Preset', [
+            'preview' => 'Daily preview', 'full' => 'Daily archive', 'weekly' => 'Weekly archive',
+        ]);
+        $note = $command->ask('Note');
+        $sections = ['preview' => ['summary'], 'full' => ['summary', 'details', 'totals'], 'weekly' => ['totals']][$preset];
+        $progress = $command->progressBar(count($sections));
+        $report = [];
+        foreach ($sections as $section) {
+            $report[] = "$name/$section";
+            $progress->advance();
+        }
+        $progress->finish();
+        $command->line(implode(', ', $report) . " [$note]");
+        PHP;
+    $process = proc_open([PHP_BINARY, '-r', $code], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, dirname(__DIR__));
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not run the piped Command fixture');
+    }
+    fwrite($pipes[0], "x\r\nSales\r\nDAILY\r\n2\r\n keep spaces \r\n");
+    fclose($pipes[0]);
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    $case->expect(proc_close($process) === 0 && $stderr === '')->isTrue()->validate($stderr);
+    $case->expect($stdout)->isEqualTo(
+        "Report name: Use 3 to 10 characters.\nReport name: Preset (filter, or leave blank for all): " .
+        "Preset (1-2)\n1: Daily preview\n2: Daily archive\nInput your answer: Note: 3/3\n" .
+        "Sales/summary, Sales/details, Sales/totals [ keep spaces ]\n"
+    )->validate();
+});
+
 group('Command preserves named stream and output parameters', static function (TestCase $case) {
     $original = new Stream('php://memory');
     $output = new Stream('php://memory');
