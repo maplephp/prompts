@@ -3,7 +3,6 @@
 namespace MaplePHP\Prompts;
 
 use ErrorException;
-use Exception;
 use InvalidArgumentException;
 use MaplePHP\Prompts\Exceptions\InputExhaustedException;
 use MaplePHP\Prompts\Exceptions\InputInterruptedException;
@@ -12,6 +11,11 @@ use MaplePHP\Validate\Validator;
 
 class Prompt
 {
+    private const TYPES = [
+        'message', 'text', 'invisible', 'mask', 'password', 'list', 'select', 'multiselect', 'toggle', 'confirm',
+        'continue',
+    ];
+
     private Command $command;
     private array $data = [];
     private ?string $title = null;
@@ -103,19 +107,36 @@ class Prompt
      * @return mixed
      * @throws ErrorException
      * @throws PromptException
-     * @throws \MaplePHP\Prompts\PromptException
-     * @throws Exception
      */
     public function promptLine(array $row): mixed
     {
-        $input = false;
-        $default = $row['default'] ?? "";
+        return $this->askRow($row);
+    }
+
+    private function askRow(array $row, bool $stored = false): mixed
+    {
+        $default = $stored && array_key_exists('default', $row) ? $row['default'] : ($row['default'] ?? '');
         $validate = $row['validate'] ?? [];
+        $validator = null;
         $message = (string)($row['message'] ?? "");
         $error = $row['error'] ?? false;
         $items = $row['items'] ?? [];
-        $rowType = $row['type'] ?? "text";
+        $rowType = self::checkType($row['type'] ?? 'text');
         $confirm = $row['confirm'] ?? false;
+
+        if (!$stored && array_key_exists('validator', $row)) {
+            if (array_key_exists('validate', $row)) {
+                throw new InvalidArgumentException('Use either validate or validator for a prompt row.');
+            }
+            $callback = $row['validator'];
+            if (!is_callable($callback)) {
+                throw new InvalidArgumentException('The validator must be callable.');
+            }
+            $validator = $callback;
+        }
+        if (!is_array($validate) && ($stored || !is_callable($validate))) {
+            throw new InvalidArgumentException('The validate item must be a rule map or callable.');
+        }
 
         if (is_string($default) && $default !== "" && !in_array($rowType, ["invisible", "mask", "password"], true)) {
             $message .= " ($default)";
@@ -125,55 +146,44 @@ class Prompt
             throw new InvalidArgumentException("The message cannot be empty!", 1);
         }
 
-        switch ($rowType) {
-            case "message":
-                $input = $this->command->message($message);
-                break;
-            case "text":
-                $input = $this->command->message($message, true);
-                break;
-            case "invisible":
-            case "mask":
-            case "password":
-                $input = $this->command->mask($message);
-                break;
-            case "list":
-                $input = $this->command->list($message);
-                break;
-            case "select":
-                if (!is_array($items)) {
-                    throw new InvalidArgumentException("The items must be an array!", 1);
+        // A required multiselect needs at least one choice, even if its only key is zero.
+        $required = [];
+        if ($rowType === 'multiselect' && is_array($validate)) {
+            $required = array_intersect_key($validate, ['required' => true, 'isRequired' => true]);
+            $validate = array_diff_key($validate, $required);
+        }
+
+        while (true) {
+            $choices = $items;
+            if (!$stored && $rowType === 'continue' && is_callable($items)) {
+                $choices = $items($this->prevVal, $this->index);
+                if ($choices === false) {
+                    return true;
                 }
-                $input = $this->command->select($message, $items);
+            }
+
+            $input = $this->readRow($rowType, $message, $choices, $row['default'] ?? [], $stored);
+            if ($input === false && ($rowType === 'continue' || $rowType === 'confirm')) {
+                return false;
+            }
+            if ($this->isEmpty($input)) {
+                $input = $default;
+            }
+
+            $errorType = $input === [] ? array_key_first($required) : null;
+            $valid = match (true) {
+                $errorType !== null => false,
+                $stored && is_array($validate) => PromptDefinition::validateInput($validate, $input, $errorType),
+                $validator !== null => $this->validateWithCallback($validator, $input, false, 'validator'),
+                default => $this->validateItems($validate, $input, $errorType),
+            };
+            if ($valid) {
                 break;
-            case "toggle":
-                $input = $this->command->toggle($message);
-                break;
-            case "confirm":
-                $input = (int) $this->command->confirm($message);
-                if (!$input) {
-                    $this->command->message($this->command->getAnsi()->style(["red", "bold"], "Aborted..."));
-                    return false;
-                }
-                break;
-            case "continue":
-                if (is_callable($items)) {
-                    $items = $items($this->prevVal, $this->index);
-                    if ($items === false) {
-                        return true;
-                    }
-                }
-                if (!is_array($items)) {
-                    throw new InvalidArgumentException("The items must return a a valid array");
-                }
-                $inst = new self($this->command);
-                $inst->disableHeaderInfo(true);
-                $inst->data = $items;
-                $input = $inst->run();
-                if ($input === false) {
-                    return false;
-                }
-                break;
+            }
+            $this->reportError($error, $errorType, $input, $row, $stored);
+            if ($rowType === 'message') {
+                throw new InvalidArgumentException('A message prompt has no input to retry.');
+            }
         }
 
         if (is_string($confirm)) {
@@ -181,28 +191,56 @@ class Prompt
             $this->command->message("...");
         }
 
-        if ($this->isEmpty($input)) {
-            $input = $default;
-        }
-
-        if (!(is_array($validate) || is_callable($validate))) {
-            throw new InvalidArgumentException("The validate item is wrong input data type", 1);
-        }
-
-        if (!$this->validateItems($validate, $input, $errorType)) {
-            if (is_string($error) && $error !== "") {
-                $this->command->message($this->command->getAnsi()->red($error));
-            } elseif (is_callable($error)) {
-                $errorMsg = $error($errorType, $input, $row);
-                if (!is_string($errorMsg)) {
-                    throw new InvalidArgumentException("The error callable has to return a string!", 1);
-                }
-                $this->command->message($this->command->getAnsi()->red($errorMsg));
-            }
-            return $this->promptLine($row);
-        }
         $this->prevVal = $input;
         return $input;
+    }
+
+    private function readRow(string $type, string $message, mixed $items, mixed $defaults, bool $stored): mixed
+    {
+        if (in_array($type, ['select', 'multiselect', 'continue'], true) && !is_array($items)) {
+            throw new InvalidArgumentException("The items for a $type prompt must be an array.");
+        }
+        if ($type === 'multiselect' && !is_array($defaults)) {
+            throw new InvalidArgumentException('The default for a multiselect prompt must be an array of choice keys.');
+        }
+        return match ($type) {
+            'message' => $this->command->message($message),
+            'text' => $this->command->message($message, true),
+            'invisible', 'mask', 'password' => $this->command->mask($message),
+            'list' => $this->command->list($message),
+            'select' => $this->command->select($message, $items),
+            'multiselect' => $this->command->multiSelect($message, $items, $defaults),
+            'toggle' => $this->command->toggle($message),
+            'continue' => $this->runNested($items, $stored),
+            'confirm' => $this->command->confirm($message) ? 1 : $this->abort(),
+        };
+    }
+
+    private function runNested(array $items, bool $stored): array|false
+    {
+        $nested = new self($this->command);
+        $nested->disableHeaderInfo(true);
+        $nested->data = $items;
+        return $nested->run($stored);
+    }
+
+    private function abort(): false
+    {
+        $this->command->message($this->command->getAnsi()->style(['red', 'bold'], 'Aborted...'));
+        return false;
+    }
+
+    private function reportError(mixed $error, ?string $type, mixed $input, array $row, bool $stored): void
+    {
+        if (is_string($error) && $error !== '') {
+            $this->command->message($this->command->getAnsi()->red($error));
+        } elseif (!$stored && is_callable($error)) {
+            $message = $error($type, $input, $row);
+            if (!is_string($message)) {
+                throw new InvalidArgumentException('The error callable has to return a string!', 1);
+            }
+            $this->command->message($this->command->getAnsi()->red($message));
+        }
     }
 
     /**
@@ -214,14 +252,37 @@ class Prompt
      */
     public function prompt(): array|false
     {
+        return $this->runUntilAbort();
+    }
+
+    /**
+     * Run a data-only definition with a fresh queue and prompt context.
+     *
+     * @throws InvalidArgumentException If any row or rule is invalid.
+     */
+    public function runDefinition(array $steps): array|false
+    {
+        $steps = PromptDefinition::check($steps, self::TYPES);
+
+        $runner = new self($this->command);
+        $runner->data = $steps;
+        $runner->title = $this->title;
+        $runner->description = $this->description;
+        $runner->helperText = $this->helperText;
+        $runner->disableHeaderInfo = $this->disableHeaderInfo;
+        return $runner->runUntilAbort(stored: true);
+    }
+
+    private function runUntilAbort(bool $stored = false): array|false
+    {
         try {
-            return $this->run();
+            return $this->run($stored);
         } catch (InputExhaustedException | InputInterruptedException) {
             return false;
         }
     }
 
-    private function run(): array|false
+    private function run(bool $stored): array|false
     {
         $result = [];
         $this->index = 0;
@@ -232,17 +293,27 @@ class Prompt
             if (!is_array($row)) {
                 throw new PromptException("The data array has to return an array!", 1);
             }
-            $input = $this->promptLine($row);
-            if ($input === false) {
+            $type = $row['type'] ?? 'text';
+            $input = $stored ? $this->askRow($row, stored: true) : $this->promptLine($row);
+            if ($input === false && (!$stored || $type === 'confirm' || $type === 'continue')) {
                 return false;
             }
-            if (($row['type'] ?? "text") !== "message") {
+            if ($type !== 'message') {
                 $result[$name] = $input;
             }
             unset($this->data[$name]);
             $this->index++;
         }
         return $result;
+    }
+
+    private static function checkType(mixed $type): string
+    {
+        if (!is_string($type) || !in_array($type, self::TYPES, true)) {
+            $name = is_string($type) ? "\"$type\"" : get_debug_type($type);
+            throw new InvalidArgumentException("Unknown prompt type $name.");
+        }
+        return $type;
     }
 
     /**
@@ -291,29 +362,36 @@ class Prompt
      */
     protected function validateItems(array|callable $validate, mixed $input, ?string &$error = ""): bool
     {
+        $error = null;
+        if (is_callable($validate)) {
+            return $this->validateWithCallback($validate, $input, true, 'validate');
+        }
+
         $input = (!is_array($input)) ? [$input] : $input;
         foreach ($input as $value) {
-            if (is_callable($validate)) {
-                $isValid = $validate($value);
-                if (!is_bool($isValid)) {
-                    throw new InvalidArgumentException("The callable validate function must return a boolean!", 1);
-                }
-                if ($isValid) {
-                    $error = null;
+            foreach ($validate as $method => $args) {
+                $method = (string)$method;
+                $args = is_array($args) ? $args : [];
+                if (!$this->validate((string)$value, $method, $args)) {
+                    $error = $method;
                     return false;
-                }
-            } else {
-                foreach ($validate as $method => $args) {
-                    $method = (string)$method;
-                    $args = is_array($args) ? $args : [];
-                    if (!$this->validate((string)$value, $method, $args)) {
-                        $error = $method;
-                        return false;
-                    }
                 }
             }
         }
-        $error = null;
+        return true;
+    }
+
+    private function validateWithCallback(callable $validator, mixed $input, bool $retryValue, string $field): bool
+    {
+        foreach (is_array($input) ? $input : [$input] as $value) {
+            $result = $validator($value);
+            if (!is_bool($result)) {
+                throw new InvalidArgumentException("The $field callable must return a boolean.");
+            }
+            if ($result === $retryValue) {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -328,6 +406,15 @@ class Prompt
     final protected function validate(string $value, string $method, array $args = []): bool
     {
         $inp = new Validator($value);
+        // Use the canonical methods where earlier Validate aliases ignore arguments or recurse.
+        if ($method === 'dateTime' || $method === 'isDateWithTime') {
+            $args = [$args['format'] ?? $args[0] ?? 'Y-m-d H:i:s'];
+        }
+        $method = match ($method) {
+            'date', 'dateTime', 'isDateWithTime' => 'isDate',
+            'validVersion' => 'isValidVersion',
+            default => $method,
+        };
         if (!method_exists($inp, $method)) {
             throw new InvalidArgumentException("The validation method \"$method\" does not exist", 1);
         }
