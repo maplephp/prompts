@@ -20,6 +20,8 @@ class Command
 {
     private StreamInterface $stream;
     private ?StreamInterface $input;
+    /** @var object{byte: string} Shared by copies that use the same input. */
+    private object $inputLookahead;
     private SttyWrapper $stty;
     private Ansi $ansi;
 
@@ -30,6 +32,7 @@ class Command
         $stream = ($stream instanceof ResponseInterface) ? $stream->getBody() : $stream;
         $this->stream = $stream ?? new Stream(Stream::STDOUT);
         $this->input = $input;
+        $this->inputLookahead = (object)['byte' => ''];
 
         $this->stty = new SttyWrapper();
         $this->ansi = new Ansi();
@@ -66,6 +69,44 @@ class Command
         return $this->input ??= (defined('STDIN') ? new Stream(STDIN) : new Stream(Stream::STDIN, 'rb'));
     }
 
+    /** @internal Read one byte from the input shared by line and key readers. */
+    public function readInputByte(): string
+    {
+        $byte = $this->inputLookahead->byte;
+        if ($byte !== '') {
+            $this->inputLookahead->byte = '';
+            return $byte;
+        }
+        return $this->getInput()->read(1);
+    }
+
+    /** @internal Whether native input has a byte ready within the given microseconds. */
+    public function inputIsReady(int $microseconds): bool
+    {
+        $input = $this->getInput();
+        $unread = $input->getMetadata('unread_bytes');
+        if ($this->inputLookahead->byte !== '' || (is_int($unread) && $unread > 0)) {
+            return true;
+        }
+        if (!function_exists('stream_select') || !$input instanceof Stream || !is_resource($resource = $input->getResource())) {
+            return false;
+        }
+        $read = [$resource];
+        $write = $except = null;
+        return stream_select($read, $write, $except, 0, $microseconds) === 1;
+    }
+
+    /** @internal Consume the LF in a terminal CRLF while retaining unrelated input. */
+    public function finishInputEnter(): void
+    {
+        if ($this->inputIsReady(0)) {
+            $byte = $this->readInputByte();
+            if ($byte !== "\n") {
+                $this->inputLookahead->byte = $byte;
+            }
+        }
+    }
+
     /**
      * Whether the input uses the process's terminal on standard input.
      */
@@ -75,6 +116,27 @@ class Command
             ($this->input === null || ($this->input instanceof Stream &&
                 ($this->input->getResource() === STDIN || $this->input->getStream() === Stream::STDIN))) &&
             $this->standardInputIsTerminal();
+    }
+
+    /**
+     * Whether this command can write cursor controls to its output terminal.
+     */
+    public function hasCursorOutput(): bool
+    {
+        $output = $this->getStream();
+        if (!$this->getAnsi()->isSupported() || !$output instanceof Stream) {
+            return false;
+        }
+        $resource = $output->getResource();
+        return is_resource($resource) && stream_isatty($resource);
+    }
+
+    /**
+     * Whether cursor-based navigation can use this command's input and output.
+     */
+    public function supportsNavigation(): bool
+    {
+        return $this->hasCursorOutput() && $this->hasTerminalInput() && $this->getStty()->hasSttySupport();
     }
 
     /**
@@ -106,8 +168,8 @@ class Command
      */
     public function readline(string $message): string
     {
-        if (function_exists('readline') && defined('STDIN') && is_resource(STDIN) &&
-            !stream_get_meta_data(STDIN)['unread_bytes'] && $this->hasTerminalInput() &&
+        if (function_exists('readline') && $this->hasCursorOutput() && defined('STDIN') && is_resource(STDIN) &&
+            $this->inputLookahead->byte === '' && !stream_get_meta_data(STDIN)['unread_bytes'] && $this->hasTerminalInput() &&
             defined('STDOUT') && stream_isatty(STDOUT) &&
             $this->stream instanceof Stream &&
             ($this->stream->getResource() === STDOUT || $this->stream->getStream() === Stream::STDOUT) &&
@@ -255,15 +317,26 @@ class Command
      */
     public function select(string $message, array $items): int|string
     {
-        if ($this->stty->hasSttySupport()) {
-            $command = new Navigation($this);
-            $command->setHelperText($command::HELPER_TEXT);
-            $command->navigation($message, $items, function (int $index, array $items) {
-                $this->showMenu($index, $items);
-            });
-            return $command->getValue();
+        if ($this->supportsNavigation()) {
+            return $this->selectMenu($message, $items);
         }
         return $this->inputSelect($message, $items);
+    }
+
+    /**
+     * Select zero or more items. The original keys are returned in declaration order.
+     *
+     * On a terminal, use Up/Down to move, Space to toggle and Enter to accept.
+     * Other streams accept comma-separated positions starting at 1. An empty
+     * line keeps the defaults and `none` clears them.
+     *
+     * @param array<int|string, mixed> $items
+     * @param array<int|string> $defaults Original keys selected initially.
+     * @return list<int|string>
+     */
+    public function multiSelect(string $message, array $items, array $defaults = []): array
+    {
+        return (new Navigation($this))->navigateMultiple($message, $items, $defaults);
     }
 
     /**
@@ -288,9 +361,10 @@ class Command
                 $this->message($this->getAnsi()->style(["blue", "bold"], "$int:") . " $value");
                 $int++;
             }
-            $line = (int)$this->message("Input your answer", true);
-            if ($line > 0 && $line <= $length) {
-                return $keys[$line - 1];
+            $line = trim((string)$this->message("Input your answer", true));
+            $position = (int)$line;
+            if (preg_match('/\A[0-9]+\z/', $line) && $position > 0 && $position <= $length) {
+                return $keys[$position - 1];
             }
         }
     }
@@ -304,14 +378,8 @@ class Command
      */
     public function toggle(string $message): int|string
     {
-        if ($this->stty->hasSttySupport()) {
-            $items = [1 => "Yes", 0 => "No"];
-            $command = new Navigation($this);
-            $command->setHelperText(Navigation::HELPER_TEXT);
-            $command->navigation($message, $items, function (int $index, array $items) {
-                $this->showMenu($index, $items);
-            });
-            return $command->getValue();
+        if ($this->supportsNavigation()) {
+            return $this->selectMenu($message, [1 => "Yes", 0 => "No"]);
         }
         return $this->inputToggle($message);
     }
@@ -379,29 +447,45 @@ class Command
     /**
      * Create a progress bar
      *
+     * With positive dimensions, each frame renders one cell up to $maxLength.
+     * The callback receives the zero-based frame scaled by the ratio of the
+     * smaller dimension to the larger, and ($maxLength - 0.5) at the same scale.
+     * A zero dimension produces an empty line.
+     *
      * @param int $expectedRows The maximum expected rows
      * @param int $maxLength The maximum bar length
-     * @param int|callable|null $sleep int for sleep in milliseconds (3000 ms = 1 second) or callback with returned int for sleep in milliseconds
+     * @param int|callable|null $sleep Sleep in milliseconds, or a per-cell callback returning the delay.
      * @return void
      */
     public function progress(int $expectedRows, int $maxLength = 100, null|int|callable $sleep = null): void
     {
-        $i = 0;
-        $char = "-";
-        $ratio = ($maxLength > $expectedRows) ? $expectedRows / $maxLength : $maxLength / $expectedRows;
-        $length = ($maxLength - 0.5) * $ratio;
-        $inc = round($ratio, 4);
-        while ($i < $length) {
-            if (is_callable($sleep)) {
-                $sleep = $sleep($i, $length);
+        if ($expectedRows < 0 || $maxLength < 0) {
+            throw new InvalidArgumentException('Progress dimensions cannot be negative.');
+        }
+        if ($expectedRows > 0 && $maxLength > 0) {
+            // The animation uses the full bar width. Keep the callback's original scale.
+            $ratio = (float)(min($expectedRows, $maxLength) / max($expectedRows, $maxLength));
+            $length = ((float)$maxLength - 0.5) * $ratio;
+            for ($frame = 0; $frame < $maxLength; $frame++) {
+                $i = $frame === 0 ? 0 : (float)$frame * $ratio;
+                $delay = is_callable($sleep) ? $sleep($i, $length) : $sleep;
+                if (is_int($delay) && $delay > 0) {
+                    usleep($delay * 1000);
+                }
+                $this->stream->write($this->progAppear('-', $i, $length));
             }
-            if (is_int($sleep) && $sleep >= 0) {
-                usleep($sleep * 1000);
-            }
-            $this->stream->write($this->progAppear($char, $i, $length));
-            $i += $inc;
         }
         $this->stream->write("\n");
+    }
+
+    private function selectMenu(string $message, array $items): int|string
+    {
+        $navigation = new Navigation($this);
+        $navigation->setHelperText(Navigation::HELPER_TEXT);
+        $navigation->navigate($message, $items, function (int $index, array $items): void {
+            $this->showMenu($index, $items);
+        });
+        return $navigation->getValue();
     }
 
     private function standardInputIsTerminal(): bool
@@ -452,7 +536,7 @@ class Command
         $line = '';
         while (true) {
             // A PSR stream can be non-seekable. Stop at the line break without consuming the next answer.
-            $byte = $input->read(1);
+            $byte = $this->readInputByte();
             if ($byte === '') {
                 if (!$input->eof()) {
                     throw new PromptException('The input stream did not return any data.');
