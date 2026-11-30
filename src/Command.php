@@ -521,6 +521,17 @@ class Command
     }
 
     /**
+     * Show progress as the caller completes work. Terminal output updates the current line.
+     * Other streams receive a single completed/total summary when the bar finishes.
+     *
+     * @throws InvalidArgumentException For a negative total or nonpositive width.
+     */
+    public function progressBar(int $total, int $width = 40): ProgressBar
+    {
+        return new ProgressBar($this, $total, $width);
+    }
+
+    /**
      * Create a progress bar
      *
      * With positive dimensions, each frame renders one cell up to $maxLength.
